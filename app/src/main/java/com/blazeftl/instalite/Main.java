@@ -5,6 +5,8 @@ import android.content.*;
 import android.graphics.Bitmap;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.SystemClock;
+import android.view.MotionEvent;
 import android.view.View;
 import android.webkit.*;
 import android.widget.FrameLayout;
@@ -19,6 +21,7 @@ public class Main extends Activity {
   private View full;
   private ValueCallback<Uri[]> files;
   private String js = "";
+  private long lastTap;
 
   @Override protected void onCreate(Bundle b) {
     super.onCreate(b);
@@ -145,11 +148,26 @@ public class Main extends Activity {
 
   @Override public void onBackPressed() {
     if (full != null) web.evaluateJavascript("document.exitFullscreen()", null);
-    else web.evaluateJavascript("!!window.__ftlBack&&window.__ftlBack()", r -> {
-      if ("true".equals(r) || web == null) return;
-      if (web.canGoBack()) web.goBack();
+    else web.evaluateJavascript("window.__ftlSheet?window.__ftlSheet():0", r -> {
+      if (web == null) return;
+      float top = 0;
+      try { top = Float.parseFloat(r); } catch (NumberFormatException ignored) {}
+      long now = SystemClock.uptimeMillis();
+      if (top > 0 && now - lastTap > 2000) {
+        lastTap = now;
+        tap(web.getWidth() / 2f, top * web.getHeight() / 2);
+      } else if (web.canGoBack()) web.goBack();
       else moveTaskToBack(true);
     });
+  }
+
+  private void tap(float x, float y) {
+    long t = SystemClock.uptimeMillis();
+    for (int i = 0; i < 2; i++) {
+      MotionEvent e = MotionEvent.obtain(t, t + i * 40, i == 0 ? MotionEvent.ACTION_DOWN : MotionEvent.ACTION_UP, x, y, 0);
+      web.dispatchTouchEvent(e);
+      e.recycle();
+    }
   }
 
   @Override protected void onNewIntent(Intent i) { super.onNewIntent(i); if (i.getData() != null) open(i); }
