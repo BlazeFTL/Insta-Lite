@@ -145,8 +145,11 @@ public class Main extends Activity {
 
   @Override public void onBackPressed() {
     if (full != null) web.evaluateJavascript("document.exitFullscreen()", null);
-    else if (web.canGoBack()) web.goBack();
-    else moveTaskToBack(true);
+    else web.evaluateJavascript("!!window.__ftlBack&&window.__ftlBack()", r -> {
+      if ("true".equals(r) || web == null) return;
+      if (web.canGoBack()) web.goBack();
+      else moveTaskToBack(true);
+    });
   }
 
   @Override protected void onNewIntent(Intent i) { super.onNewIntent(i); if (i.getData() != null) open(i); }
