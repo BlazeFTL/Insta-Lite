@@ -16,7 +16,10 @@
   const best = l => l?.length ? l.reduce((a, b) => b.width * b.height > a.width * a.height ? b : a) : null;
   const isVid = n => n.media_type === 2 || !!n.video_versions?.length;
   const urlOf = n => (isVid(n) ? best(n.video_versions) : best(n.image_versions2?.candidates))?.url;
-  const thumbOf = n => best(n.image_versions2?.candidates)?.url || '';
+  const smallOf = n => {
+    const l = n.image_versions2?.candidates || [];
+    return (l.filter(c => c.width >= 320).sort((a, b) => a.width - b.width)[0] || l[0])?.url || '';
+  };
   const usable = m => nodes(m).every(urlOf);
   const collect = o => {
     if (!o || typeof o !== 'object') return;
@@ -78,37 +81,79 @@
   };
   let sheet;
   const close = () => { sheet?.remove(); sheet = null; };
-  const open = () => {
-    close();
-    sheet = el('div', 'ftl-o');
-    document.documentElement.appendChild(sheet);
-    return sheet;
-  };
-  const bar = (...items) => {
-    const b = el('div', 'ftl-b');
-    for (const [text, fn] of items) {
-      const x = el('button', '', text);
-      x.onclick = fn;
-      b.append(x);
-    }
-    return b;
-  };
+  const PICK_CSS = `
+:host{all:initial}
+*{box-sizing:border-box;margin:0;font-family:system-ui,-apple-system,Roboto,sans-serif;-webkit-tap-highlight-color:transparent}
+.o{position:fixed;inset:0;z-index:2147483647;display:flex;align-items:center;justify-content:center;padding:22px;background:rgba(15,23,42,.45);touch-action:none;animation:f .15s}
+.c{width:100%;max-width:380px;max-height:76vh;display:flex;flex-direction:column;background:#fff;color:#0f172a;border-radius:24px;box-shadow:0 24px 60px -12px rgba(15,23,42,.45);overflow:hidden;animation:u .2s cubic-bezier(.2,.8,.2,1)}
+@keyframes f{from{opacity:0}}
+@keyframes u{from{transform:translateY(16px) scale(.96)}}
+button{border:0;cursor:pointer}
+.h{display:flex;align-items:center;padding:16px 16px 0 18px}
+.h div{flex:1}
+h2{font-size:17px}
+small{font-size:12.5px;color:#64748b}
+.x{width:32px;height:32px;border-radius:50%;background:#f1f5f9;color:#475569;font-size:20px}
+.b{display:flex;align-items:center;gap:8px;padding:12px 18px}
+.b button{padding:8px 13px;border-radius:99px;background:#eef2ff;color:#4f46e5;font-size:13px;font-weight:600}
+.b small{margin-left:auto}
+.g{min-height:0;overflow:auto;overscroll-behavior:contain;touch-action:pan-y;display:grid;grid-template-columns:repeat(3,1fr);gap:8px;padding:2px 18px}
+.g.two{grid-template-columns:repeat(2,1fr)}
+.t{position:relative;aspect-ratio:1;border-radius:14px;overflow:hidden;background:#e2e8f0;cursor:pointer}
+.t img{display:block;width:100%;height:100%;object-fit:cover;opacity:.4;transition:opacity .15s}
+.t.on img{opacity:1}
+.t.on::after{content:"";position:absolute;inset:0;border-radius:14px;box-shadow:inset 0 0 0 3px #6366f1}
+.k{position:absolute;top:6px;right:6px;z-index:1;width:22px;height:22px;border-radius:50%;border:2px solid #fff;background:rgba(15,23,42,.3);color:#fff;font-size:13px;font-weight:700;line-height:18px;text-align:center}
+.on .k{background:#6366f1}
+.l{position:absolute;left:6px;bottom:6px;z-index:1;padding:3px 7px;border-radius:99px;background:rgba(15,23,42,.72);color:#fff;font-size:10.5px;font-weight:700}
+.l.v{background:#e11d48}
+.go{flex:none;margin:12px 18px 18px;height:48px;border-radius:16px;background:linear-gradient(135deg,#6366f1,#8b5cf6);color:#fff;font-size:15px;font-weight:700}
+.go:disabled{background:#e2e8f0;color:#94a3b8}`;
   const pick = m => {
-    const all = nodes(m), sel = new Set(all.keys()), o = open(), g = el('div', 'ftl-g');
-    const b = bar(['Cancel', close], ['', () => { save(m, [...sel].sort((x, y) => x - y)); close(); }]);
-    const label = () => { b.lastChild.textContent = `Download ${sel.size}`; };
-    all.forEach((n, i) => {
-      const img = el('img');
-      img.src = thumbOf(n);
-      img.onclick = () => {
-        sel.has(i) ? sel.delete(i) : sel.add(i);
-        img.classList.toggle('off', !sel.has(i));
-        label();
-      };
-      g.append(img);
+    close();
+    const all = nodes(m), sel = new Set(all.keys());
+    const videos = all.filter(isVid).length;
+    const count = (n, w) => n ? `${n} ${w}${n > 1 ? 's' : ''}` : '';
+    sheet = el('div');
+    const root = sheet.attachShadow({ mode: 'open' });
+    const o = el('div', 'o'), c = el('div', 'c'), g = el('div', all.length === 2 || all.length === 4 ? 'g two' : 'g');
+    const head = el('div', 'h'), title = el('div'), x = el('button', 'x', '×');
+    title.append(el('h2', '', 'Download'), el('small', '', [count(all.length - videos, 'photo'), count(videos, 'video')].filter(Boolean).join(' · ')));
+    head.append(title, x);
+    const tools = el('div', 'b'), every = el('button', '', 'Select all'), none = el('button', '', 'Clear'), info = el('small');
+    tools.append(every, none, info);
+    const go = el('button', 'go');
+    const draw = () => {
+      tiles.forEach((t, i) => {
+        const on = sel.has(i);
+        t.classList.toggle('on', on);
+        t.querySelector('.k').textContent = on ? '✓' : '';
+      });
+      info.textContent = `${sel.size} of ${all.length} selected`;
+      go.disabled = !sel.size;
+      go.textContent = sel.size ? `Download ${sel.size}` : 'Select media';
+    };
+    const tiles = all.map((n, i) => {
+      const t = el('div', 't'), img = el('img'), vid = isVid(n);
+      img.src = smallOf(n);
+      t.append(img, el('span', 'k'), el('span', vid ? 'l v' : 'l', `${vid ? 'Video' : 'Photo'} ${i + 1}`));
+      t.onclick = () => { sel.has(i) ? sel.delete(i) : sel.add(i); draw(); };
+      return t;
     });
-    label();
-    o.append(g, b);
+    g.append(...tiles);
+    x.onclick = close;
+    every.onclick = () => { all.forEach((n, i) => sel.add(i)); draw(); };
+    none.onclick = () => { sel.clear(); draw(); };
+    go.onclick = () => { save(m, [...sel].sort((a, b) => a - b)); close(); };
+    o.onclick = e => { if (e.target === o) close(); };
+    o.addEventListener('touchmove', e => {
+      if (g.scrollHeight <= g.clientHeight || !e.composedPath().includes(g)) e.preventDefault();
+    }, { passive: false });
+    c.append(head, tools, g, go);
+    o.append(c);
+    root.append(el('style', '', PICK_CSS), o);
+    draw();
+    document.documentElement.appendChild(sheet);
   };
   const download = m => nodes(m).length > 1 ? pick(m) : save(m, [0]);
 
@@ -152,27 +197,29 @@
 
   if (window.__ftlPage) {
     const ready = () => window.ftlSave?.postMessage('{"ready":1}');
-    const sig = () => [...document.querySelectorAll('article img,article video')].map(e => e.currentSrc || e.src).join();
     let timer;
-    const wait = old => {
+    const wait = (code, reload) => {
       clearInterval(timer);
       let n = 0;
       timer = setInterval(() => {
-        const s = sig(), done = s && s !== old;
-        if (!done && ++n < (old ? 60 : 100)) return;
+        const article = document.querySelector(`article a[href*="/${code}/"]`)?.closest('article');
+        const img = article && [...article.querySelectorAll('img')].find(i => i.offsetWidth > 200);
+        const done = article && (!img || img.complete);
+        if (!done && ++n < 80) return;
         clearInterval(timer);
-        if (!done && old) location.reload();
+        if (!done && reload) location.reload();
         else ready();
       }, 50);
     };
     window.__ftlGo = path => {
-      if (location.pathname === path) return ready();
-      const old = sig();
+      const code = codeOf(path);
+      if (location.pathname === path) return wait(code, false);
+      document.querySelectorAll('video').forEach(v => v.pause());
       history.pushState(null, '', path);
       dispatchEvent(new PopStateEvent('popstate'));
-      wait(old);
+      wait(code, true);
     };
-    wait('');
+    wait(codeOf(location.pathname), false);
   }
 
   const ICON = '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2.5V16M6.5 10.5 12 16l5.5-5.5M2.5 16v2.5a3 3 0 0 0 3 3h13a3 3 0 0 0 3-3V16"/></svg>';
@@ -239,13 +286,7 @@
 article div[style*="min(470px"]:not(div[style*="min(470px"] *){zoom:${z}!important;margin-left:auto!important;margin-right:auto!important}
 .ftl-dl{display:flex;align-items:center;justify-content:center;flex:none;width:40px;height:40px;padding:0;border:0;background:none;color:inherit}
 .ftl-reel{display:flex;flex-direction:column;align-items:center;margin-bottom:32px!important}
-.ftl-reel .ftl-dl{margin:-8px;color:#fff}
-.ftl-o{position:fixed;inset:0;z-index:2147483647;display:flex;flex-direction:column;background:#000;color:#fff;font:14px system-ui;touch-action:none}
-.ftl-g{flex:1;min-height:0;overflow:auto;display:grid;grid-template-columns:repeat(3,1fr);gap:4px;align-content:start;touch-action:pan-y;overscroll-behavior:contain}
-.ftl-g img{width:100%;aspect-ratio:1;object-fit:cover}
-.ftl-g img.off{opacity:.3}
-.ftl-b{display:flex;gap:8px;padding:12px}
-.ftl-b button{flex:1;padding:12px;border:0;border-radius:12px;background:#262626;color:#fff;font-weight:600}`;
+.ftl-reel .ftl-dl{margin:-8px;color:#fff}`;
     if (!style.isConnected) document.documentElement?.appendChild(style);
   };
   css();

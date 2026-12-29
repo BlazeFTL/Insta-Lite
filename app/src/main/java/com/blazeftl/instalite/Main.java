@@ -32,7 +32,7 @@ public class Main extends Activity {
   private long lastTap;
   private boolean pending, shown;
   private int base;
-  private final Runnable reveal = this::reveal;
+  private final Runnable reveal = this::reveal, show = this::show;
 
   @Override protected void onCreate(Bundle b) {
     super.onCreate(b);
@@ -49,6 +49,7 @@ public class Main extends Activity {
     spin.setVisibility(View.GONE);
     root.addView(spin, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
     setContentView(root);
+    if (b != null) Toast.makeText(this, "InstaLite was restarted by Android", Toast.LENGTH_LONG).show();
     String saved = b == null ? null : b.getString("url");
     if (saved != null) web.loadUrl(saved);
     else if (b == null || web.restoreState(b) == null) open(getIntent());
@@ -189,11 +190,20 @@ public class Main extends Activity {
       post.evaluateJavascript("window.__ftlGo?window.__ftlGo(" + JSONObject.quote(u.getPath()) + "):location.assign("
           + JSONObject.quote(url) + ")", null);
     }
-    root.postDelayed(reveal, 6000);
+    root.postDelayed(reveal, 10000);
   }
 
   private void reveal() {
     root.removeCallbacks(reveal);
+    if (!pending || post == null) return;
+    post.postVisualStateCallback(0, new WebView.VisualStateCallback() {
+      @Override public void onComplete(long id) { show(); }
+    });
+    root.postDelayed(show, 500);
+  }
+
+  private void show() {
+    root.removeCallbacks(show);
     if (!pending || post == null) return;
     pending = false;
     shown = true;
@@ -204,6 +214,7 @@ public class Main extends Activity {
 
   private void drop() {
     root.removeCallbacks(reveal);
+    root.removeCallbacks(show);
     pending = shown = false;
     spin.setVisibility(View.GONE);
     if (post != null) {
@@ -290,6 +301,7 @@ public class Main extends Activity {
 
   @Override protected void onResume() {
     super.onResume();
+    try { startForegroundService(new Intent(this, KeepAlive.class)); } catch (IllegalStateException ignored) {}
     if (web != null) { web.onResume(); web.resumeTimers(); }
     if (post != null && (shown || pending)) post.onResume();
   }
@@ -299,6 +311,11 @@ public class Main extends Activity {
     if (web != null) { web.onPause(); web.pauseTimers(); }
     CookieManager.getInstance().flush();
     super.onPause();
+  }
+
+  @Override protected void onDestroy() {
+    if (isFinishing()) stopService(new Intent(this, KeepAlive.class));
+    super.onDestroy();
   }
 
   @Override protected void onStop() {
