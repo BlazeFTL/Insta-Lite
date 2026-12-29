@@ -72,7 +72,7 @@
     } });
     if (!r.ok) throw Error(`HTTP ${r.status}`);
     const t = (await r.text()).replace(/^for \(;;\);/, '');
-    return parse(t.replace(/"(pk|id|comment_id)":\s*(\d{16,})/g, '"$1":"$2"'));
+    return parse(t.replace(/"(pk|id|comment_id|audio_cluster_id|audio_asset_id|audio_id)":\s*(\d{16,})/g, '"$1":"$2"'));
   };
   const token = key => {
     try { const t = window.require(key).token; if (t) return t; } catch {}
@@ -213,9 +213,19 @@ small{font-size:12.5px;color:#64748b}
   };
 
   ['pointerdown', 'mousedown', 'touchstart', 'pointerup', 'mouseup', 'touchend'].forEach(t =>
-    addEventListener(t, e => { if (e.target.closest?.('.ftl-dl')) e.stopPropagation(); }, { capture: true, passive: true }));
+    addEventListener(t, e => { if (e.target.closest?.('.ftl-dl,.ftl-on')) e.stopPropagation(); }, { capture: true, passive: true }));
 
   addEventListener('click', e => {
+    const on = e.target.closest?.('.ftl-on');
+    if (on) {
+      e.preventDefault();
+      e.stopPropagation();
+      const code = postCode(on), post = location.pathname.match(/^\/(?:([\w.]+)\/)?(?:p|reel|tv)\/[\w-]{5,}\/?$/);
+      setOff(false);
+      document.querySelectorAll('.ftl-on').forEach(x => x.remove());
+      if (code) openView(code, post ? post[1] || '' : undefined);
+      return;
+    }
     const b = e.target.closest?.('.ftl-dl');
     if (b) {
       e.preventDefault();
@@ -224,7 +234,7 @@ small{font-size:12.5px;color:#64748b}
       return;
     }
     const a = e.target.closest?.('main a[href]');
-    if (!a || a.closest('article') || !codeOf(a.getAttribute('href'))) return;
+    if (!a || off() || a.closest('article') || !codeOf(a.getAttribute('href'))) return;
     e.preventDefault();
     e.stopPropagation();
     openView(codeOf(a.getAttribute('href')));
@@ -297,13 +307,23 @@ svg{width:28px;height:28px;display:block}
 .a{position:absolute;right:8px;bottom:20px;display:flex;flex-direction:column;gap:18px;filter:drop-shadow(0 1px 3px #000a)}
 .a button{display:flex;flex-direction:column;align-items:center;gap:4px;font-size:12px}
 .liked svg{fill:#ff3040;color:#ff3040}
-.i{position:absolute;left:12px;right:60px;bottom:18px;text-shadow:0 1px 3px #000}
+.i{position:absolute;left:12px;right:60px;bottom:24px;text-shadow:0 1px 3px #000}
 .u{display:flex;align-items:center;gap:8px;font-weight:700}
 .u img{width:36px;height:36px;border-radius:50%}
 .c{margin-top:8px;white-space:pre-wrap;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:1;overflow:hidden}
 .c.open{-webkit-line-clamp:unset;max-height:40vh;overflow:auto;background:#000a}
 .sub{margin-top:6px;font-size:12px}
-.bar{position:absolute;left:0;bottom:0;height:3px;width:0;background:#fff}
+.sk{position:absolute;left:0;right:0;bottom:0;height:20px;touch-action:none}
+.sk::before,.bar{content:"";position:absolute;left:0;bottom:0;height:3px;background:#fff}
+.sk::before{right:0;opacity:.25}
+.bar{width:0}
+.sk.drag::before,.sk.drag .bar{height:7px}
+.au{width:28px;height:28px;border:2px solid #fff;border-radius:8px;object-fit:cover;background:#444}
+.dots svg{stroke-width:3.5}
+.mn{position:absolute;inset:0;z-index:2;display:flex;align-items:flex-end;background:#0008}
+.mn>div{width:100%;padding:10px 0 14px;background:#262629;border-radius:20px 20px 0 0}
+.mn button{display:block;width:100%;padding:14px 22px;text-align:left;font-size:15px}
+.to{position:absolute;left:50%;bottom:90px;z-index:3;transform:translateX(-50%);padding:9px 16px;border-radius:99px;background:#333;white-space:nowrap}
 .sh{position:absolute;left:0;right:0;bottom:0;height:68%;display:flex;flex-direction:column;background:#262629;border-radius:20px 20px 0 0}
 .grip{flex:none;height:28px;display:flex;align-items:center;justify-content:center;touch-action:none}
 .grip::after{content:"";width:42px;height:4px;border-radius:4px;background:#57585c}
@@ -331,7 +351,7 @@ svg{width:28px;height:28px;display:block}
 .f img{width:32px;height:32px;border-radius:50%;background:#555}
 .f input{flex:1;min-width:0;background:none;border:0;outline:0;padding:8px 0;color:#fff;font-size:14px}
 .f button{color:#6b8cff;font-weight:700}
-.cmt .top,.cmt .a,.cmt .i,.cmt .bar{display:none}
+.cmt .top,.cmt .a,.cmt .i,.cmt .sk{display:none}
 .cmt .s{overflow:hidden}
 .cmt .m{height:calc(36% - 16px);margin-top:8px}
 .cmt .n{top:16px}
@@ -500,6 +520,51 @@ svg{width:28px;height:28px;display:block}
     load();
   };
 
+  const off = () => { try { return localStorage.ftlViewerOff === '1'; } catch { return false; } };
+  const setOff = v => { try { localStorage.ftlViewerOff = v ? '1' : '0'; } catch {} };
+  const audio = m => {
+    const c = m.clips_metadata, a = c?.music_info?.music_asset_info || m.music_metadata?.music_info?.music_asset_info, o = c?.original_sound_info;
+    const id = a?.audio_cluster_id || a?.audio_id || o?.audio_asset_id || o?.audio_id;
+    return id && { url: `/reels/audio/${id}/`, img: a?.cover_artwork_thumbnail_uri || o?.ig_artist?.profile_pic_url, title: a?.title || o?.original_audio_title };
+  };
+  const closeMenu = () => { view.menu?.remove(); view.menu = null; };
+  const toast = text => {
+    const t = el('div', 'to', text);
+    view?.root.querySelector('.v').append(t);
+    setTimeout(() => t.remove(), 1800);
+  };
+  const menu = (m, code, pk) => {
+    closeMenu();
+    const back = el('div', 'mn'), list = el('div');
+    const item = (label, fn) => {
+      const b = el('button', '', label);
+      b.onclick = () => { closeMenu(); fn(); };
+      list.append(b);
+    };
+    item(m.has_viewer_saved ? 'Remove from saved' : 'Save post', async () => {
+      const on = !m.has_viewer_saved;
+      try {
+        await gql(on ? 'PolarisAPISavePostMutation' : 'usePolarisSaveMediaUnsaveMutation',
+          on ? '27326721586982367' : '27371251859134880', { input: { media_id: pk } });
+        m.has_viewer_saved = on;
+        toast(on ? 'Saved' : 'Removed');
+      } catch (x) { alert(`Save failed: ${x.message}`); }
+    });
+    item('Copy link', () => navigator.clipboard.writeText(`https://www.instagram.com/p/${code}/`).then(() => toast('Link copied')));
+    const a = audio(m);
+    if (a) item('Go to audio', () => location.assign(a.url));
+    item('Turn off this viewer', () => {
+      setOff(true);
+      const here = view.route !== undefined && location.pathname.includes(code);
+      closeView();
+      if (!here) location.assign(`/p/${code}/`);
+    });
+    back.onclick = e => { if (e.target === back) closeMenu(); };
+    back.append(list);
+    view.root.querySelector('.v').append(back);
+    view.menu = back;
+  };
+
   const fill = async (page, code, thumb, play) => {
     if (page.dataset.on) return;
     const token = page.dataset.on = String(Math.random());
@@ -517,7 +582,24 @@ svg{width:28px;height:28px;display:block}
       } else node.src = shot(n);
       track.append(node);
     }
-    track.onscroll = () => { count.textContent = `${Math.round(track.scrollLeft / track.clientWidth) + 1}/${all.length}`; play(); };
+    const sk = el('div', 'sk');
+    sk.append(bar);
+    sk.hidden = !isVid(all[0]);
+    const video = () => {
+      const n = track.children[Math.round(track.scrollLeft / track.clientWidth) || 0];
+      return n?.tagName === 'VIDEO' ? n : null;
+    };
+    const seek = e => {
+      const v = video();
+      if (!v?.duration) return;
+      const f = Math.min(1, Math.max(0, e.clientX / sk.clientWidth));
+      v.currentTime = f * v.duration;
+      bar.style.width = `${f * 100}%`;
+    };
+    sk.onpointerdown = e => { sk.setPointerCapture(e.pointerId); sk.classList.add('drag'); seek(e); };
+    sk.onpointermove = e => { if (sk.classList.contains('drag')) seek(e); };
+    sk.onpointerup = sk.onpointercancel = () => sk.classList.remove('drag');
+    track.onscroll = () => { sk.hidden = !video(); count.textContent = `${Math.round(track.scrollLeft / track.clientWidth) + 1}/${all.length}`; play(); };
     const act = (icon, label, fn) => {
       const b = el('button'), t = el('span', '', label);
       b.innerHTML = svg(icon);
@@ -541,6 +623,16 @@ svg{width:28px;height:28px;display:block}
       act(CHAT, short(m.comment_count), () => comments(pk)),
       act(SHARE, '', () => window.ftlSave?.postMessage(JSON.stringify({ share: `https://www.instagram.com/p/${code}/` }))),
       act(SAVE, '', () => download(m)));
+    const dots = act('M12 4.500v.1M12 12v.1M12 19.500v.1', '', () => menu(m, code, pk)), song = audio(m);
+    dots.className = 'dots';
+    actions.append(dots);
+    if (song) {
+      const b = el('button'), art = el('img', 'au');
+      art.src = song.img || user.profile_pic_url || '';
+      b.append(art);
+      b.onclick = () => location.assign(song.url);
+      actions.append(b);
+    }
     let last = 0, timer;
     track.onclick = e => {
       const now = Date.now(), v = e.target;
@@ -561,9 +653,13 @@ svg{width:28px;height:28px;display:block}
     who.onclick = () => location.assign(`/${user.username}/`);
     cap.onclick = () => cap.classList.toggle('open');
     info.append(who, cap);
-    const sub = m.location?.name || m.clips_metadata?.music_info?.music_asset_info?.title;
-    if (sub) info.append(el('div', 'sub', sub));
-    page.replaceChildren(track, actions, info, bar, ...(all.length > 1 ? [count] : []));
+    const sub = m.location?.name || song?.title;
+    if (sub) {
+      const line = el('div', 'sub', sub);
+      if (!m.location?.name) line.onclick = () => location.assign(song.url);
+      info.append(line);
+    }
+    page.replaceChildren(track, actions, info, sk, ...(all.length > 1 ? [count] : []));
     play();
   };
 
@@ -590,8 +686,9 @@ svg{width:28px;height:28px;display:block}
     };
     const grid = () => [...document.querySelectorAll('main a[href]')].filter(x => !x.closest('article'))
       .map(x => ({ code: codeOf(x.getAttribute('href')), thumb: x.querySelector('img')?.src }));
-    const owner = route === undefined ? location.pathname.match(/^\/(?!(?:explore|reels|direct)\/)([\w.]+)\/?$/)?.[1] : route;
     if (route === undefined) add(grid());
+    const solo = route !== undefined || !items.length;
+    const owner = !solo ? location.pathname.match(/^\/(?!(?:explore|reels|direct)\/)([\w.]+)\/?$/)?.[1] : route || '';
     if (!items.some(i => i.code === code)) add([{ code }], true);
     box.append(scroller, top);
     root.append(el('style', '', VIEW_CSS), box);
@@ -682,9 +779,9 @@ svg{width:28px;height:28px;display:block}
     scroller.onscroll = () => { const i = Math.round(scroller.scrollTop / scroller.clientHeight); if (i !== cur && pages[i]) show(i); };
     const at = items.findIndex(i => i.code === code);
     scroller.scrollTop = at * scroller.clientHeight;
-    if (route !== undefined) busy = true;
+    if (solo) busy = true;
     show(at);
-    if (route !== undefined) around();
+    if (solo) around();
   };
 
   let path;
@@ -693,7 +790,7 @@ svg{width:28px;height:28px;display:block}
     path = location.pathname;
     const r = path.match(/^\/(?:([\w.]+)\/)?(?:p|reel|tv)\/([\w-]{5,})\/?$/);
     if (view?.route !== undefined) closeView();
-    if (r && !view && document.cookie.includes('ds_user_id=')) openView(r[2], r[1] || '');
+    if (r && !view && !off() && document.cookie.includes('ds_user_id=')) openView(r[2], r[1] || '');
   };
   addEventListener('popstate', () => setTimeout(route));
   addEventListener('DOMContentLoaded', route);
@@ -745,7 +842,8 @@ svg{width:28px;height:28px;display:block}
   window.__ftlSheet = () => {
     if (sheet) { close(); return -1; }
     if (view) {
-      if (view.sheet) closeComments();
+      if (view.menu) closeMenu();
+      else if (view.sheet) closeComments();
       else if (view.route !== undefined) return 0;
       else closeView();
       return -1;
@@ -767,15 +865,40 @@ svg{width:28px;height:28px;display:block}
     style.textContent = `
 *{-webkit-tap-highlight-color:transparent}
 article div[style*="min(470px"]:not(div[style*="min(470px"] *){zoom:${z}!important;margin-left:auto!important;margin-right:auto!important}
-.ftl-dl{display:flex;align-items:center;justify-content:center;flex:none;width:40px;height:40px;padding:0;border:0;background:none;color:inherit}
+.ftl-dl,.ftl-on{display:flex;align-items:center;justify-content:center;flex:none;width:40px;height:40px;padding:0;border:0;background:none;color:inherit}
 .ftl-reel{display:flex;flex-direction:column;align-items:center;margin-bottom:32px!important}
-.ftl-reel .ftl-dl{margin:-8px;color:#fff}`;
+.ftl-reel .ftl-dl{margin:-8px;color:#fff}
+.ftl-reel .ftl-on{margin:-8px -8px 24px;color:#fff}`;
     if (!style.isConnected) document.documentElement?.appendChild(style);
   };
   css();
   addEventListener('resize', css);
   addEventListener('DOMContentLoaded', css);
   addEventListener('loadedmetadata', tall, true);
+
+  const onButton = () => {
+    const b = el('button', 'ftl-on');
+    b.type = 'button';
+    b.title = 'Turn on viewer';
+    b.innerHTML = svg('M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5M10 9l5 3-5 3z');
+    b.firstChild.setAttribute('width', 24);
+    b.firstChild.setAttribute('height', 24);
+    return b;
+  };
+  let userMuted = false, tried = 0;
+  addEventListener('click', e => {
+    if (!e.isTrusted) return;
+    const b = e.target.closest?.('button,[role="button"],[aria-label="Toggle audio"]');
+    const icon = b?.offsetWidth < 80 && b.querySelector('svg[aria-label^="Audio is"]');
+    if (icon) userMuted = icon.getAttribute('aria-label') === 'Audio is playing';
+  }, true);
+  const unmute = () => {
+    if (userMuted || view || Date.now() - tried < 1000) return;
+    const icon = document.querySelector('svg[aria-label="Audio is muted"]');
+    if (!icon) return;
+    tried = Date.now();
+    (icon.closest('button,[role="button"]') || icon.parentElement).click?.();
+  };
 
   let pending = 0;
   new MutationObserver(() => {
@@ -785,6 +908,9 @@ article div[style*="min(470px"]:not(div[style*="min(470px"] *){zoom:${z}!importa
       tall();
       document.querySelectorAll('svg[aria-label="Like"][height="24"],svg[aria-label="Unlike"][height="24"]').forEach(mountReel);
       document.querySelectorAll('svg[aria-label="Save"],svg[aria-label="Remove"]').forEach(mount);
+      if (off()) for (const d of document.querySelectorAll('button.ftl-dl'))
+        if (!d.previousElementSibling?.classList.contains('ftl-on')) d.before(onButton());
+      unmute();
     });
   }).observe(document, { childList: true, subtree: true });
 })();
