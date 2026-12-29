@@ -38,7 +38,7 @@
   const collect = o => {
     if (!o || typeof o !== 'object') return;
     if (typeof o.code === 'string' && (o.image_versions2 || o.video_versions || o.carousel_media)) {
-      if (!media.has(o.code) || usable(o)) media.set(o.code, o);
+      if (!media.get(o.code)?.ftlApi && (!media.has(o.code) || usable(o))) media.set(o.code, o);
       if (media.size > 400) media.delete(media.keys().next().value);
     }
     for (const k in o) collect(o[k]);
@@ -94,11 +94,17 @@
     return j.data;
   };
   const get = async code => {
-    let m = media.get(code);
-    if (m && usable(m) && m.user && 'caption' in m && 'has_liked' in m) return m;
-    m = (await api(`/api/v1/media/${toId(code)}/info/`)).items[0];
-    media.set(code, m);
-    return m;
+    const m = media.get(code);
+    if (m?.ftlApi) return m;
+    try {
+      const full = (await api(`/api/v1/media/${toId(code)}/info/`)).items[0];
+      full.ftlApi = 1;
+      media.set(code, full);
+      return full;
+    } catch (x) {
+      if (m && usable(m) && m.user) return m;
+      throw x;
+    }
   };
 
   const save = (m, list) => {
@@ -303,7 +309,7 @@ svg{width:28px;height:28px;display:block}
 .p{position:relative;height:100%;overflow:hidden;scroll-snap-align:start;scroll-snap-stop:always}
 .m{display:flex;overflow-x:auto;overflow-y:hidden;overscroll-behavior-x:contain;scroll-snap-type:x mandatory}
 .m>*,.th{flex:0 0 100%;width:100%;height:100%;object-fit:contain;scroll-snap-align:start;scroll-snap-stop:always}
-.n{position:absolute;right:10px;top:60px;padding:5px 10px;border-radius:99px;background:#0008}
+.n{position:absolute;right:10px;top:max(60px,calc(50% - var(--h,50%) + 12px));padding:5px 10px;border-radius:99px;background:#0008}
 .a{position:absolute;right:8px;bottom:20px;display:flex;flex-direction:column;gap:18px;filter:drop-shadow(0 1px 3px #000a)}
 .a button{display:flex;flex-direction:column;align-items:center;gap:4px;font-size:12px}
 .liked svg{fill:#ff3040;color:#ff3040}
@@ -320,6 +326,18 @@ svg{width:28px;height:28px;display:block}
 .sk.drag::before,.sk.drag .bar{height:7px}
 .au{width:28px;height:28px;border:2px solid #fff;border-radius:8px;object-fit:cover;background:#444}
 .dots svg{stroke-width:3.5}
+.ds{position:absolute;left:0;right:0;top:min(calc(50% + var(--h,62vw) + 10px),calc(100% - 130px));display:flex;justify-content:center;align-items:center;gap:5px;pointer-events:none}
+.ds i{width:6px;height:6px;border-radius:50%;background:#fff5}
+.ds .on{background:#fff}
+.ds .sm{width:3px;height:3px}
+.cmt .ds{display:none}
+.ap{position:absolute;inset:0;z-index:1;overflow:auto;overscroll-behavior:contain;background:#000}
+.ah{display:flex;align-items:center;gap:16px;padding:12px;font-size:18px;font-weight:700}
+.am{display:flex;gap:14px;padding:6px 14px}
+.am img{width:96px;height:96px;border-radius:12px;object-fit:cover;background:#222}
+.apb{display:block;width:calc(100% - 28px);margin:10px 14px;padding:11px;border-radius:10px;background:#262629;font-weight:700}
+.ag{display:grid;grid-template-columns:repeat(3,1fr);gap:2px}
+.ag img{display:block;width:100%;aspect-ratio:9/16;object-fit:cover;background:#111}
 .mn{position:absolute;inset:0;z-index:2;display:flex;align-items:flex-end;background:#0008}
 .mn>div{width:100%;padding:10px 0 14px;background:#262629;border-radius:20px 20px 0 0}
 .mn button{display:block;width:100%;padding:14px 22px;text-align:left;font-size:15px}
@@ -365,9 +383,12 @@ svg{width:28px;height:28px;display:block}
   };
   const closeView = () => {
     if (!view) return;
-    if (view.route === undefined) scrollTo(0, view.y);
+    if (view.route === undefined && !view.prev) scrollTo(0, view.y);
+    view.stop();
+    view.audio?.tune?.pause();
     view.host.remove();
-    view = null;
+    view = view.prev;
+    view?.play();
   };
   const closeComments = () => {
     view.sheet?.remove();
@@ -523,9 +544,73 @@ svg{width:28px;height:28px;display:block}
   const off = () => { try { return localStorage.ftlViewerOff === '1'; } catch { return false; } };
   const setOff = v => { try { localStorage.ftlViewerOff = v ? '1' : '0'; } catch {} };
   const audio = m => {
-    const c = m.clips_metadata, a = c?.music_info?.music_asset_info || m.music_metadata?.music_info?.music_asset_info, o = c?.original_sound_info;
+    const c = m.clips_metadata, mm = m.music_metadata, mi = c?.music_info || mm?.music_info, a = mi?.music_asset_info, o = c?.original_sound_info || mm?.original_sound_info;
     const id = a?.audio_cluster_id || a?.audio_id || o?.audio_asset_id || o?.audio_id;
-    return id && { url: `/reels/audio/${id}/`, img: a?.cover_artwork_thumbnail_uri || o?.ig_artist?.profile_pic_url, title: a?.title || o?.original_audio_title };
+    const dash = (a?.dash_manifest || o?.dash_manifest)?.match(/<BaseURL>([^<]+)/)?.[1].replace(/&amp;/g, '&');
+    const full = a?.progressive_download_url || o?.progressive_download_url || dash;
+    const use = mi?.music_consumption_info;
+    return id && {
+      id, url: `/reels/audio/${id}/`, src: full || a?.web_30s_preview_download_url,
+      start: full ? (use?.audio_asset_start_time_in_ms || 0) / 1000 : 0, len: (use?.overlap_duration_in_ms || 30000) / 1000,
+      img: a?.cover_artwork_thumbnail_uri || a?.cover_artwork_uri || o?.ig_artist?.profile_pic_url,
+      title: a?.title || o?.original_audio_title, artist: a?.display_artist || o?.ig_artist?.username
+    };
+  };
+  const closeAudio = () => {
+    view.audio.tune?.pause();
+    view.audio.box.remove();
+    view.audio = null;
+    view.play();
+  };
+  const openAudio = a => {
+    if (view.audio) return;
+    const box = el('div', 'ap'), head = el('div', 'ah'), back = el('button'), meta = el('div', 'am'), art = el('img');
+    const text = el('div'), count = el('small'), btn = el('button', 'apb', 'Play'), grid = el('div', 'ag');
+    const tune = a.src ? new Audio(a.src) : null;
+    back.innerHTML = svg(BACK);
+    back.onclick = closeAudio;
+    head.append(back, 'Audio');
+    art.src = a.img || '';
+    text.append(el('h3', '', a.title || 'Original audio'), el('div', '', a.artist || ''), count);
+    meta.append(art, text);
+    box.append(head, meta);
+    if (tune) {
+      tune.currentTime = a.start;
+      tune.onplay = tune.onpause = () => { btn.textContent = tune.paused ? 'Play' : 'Pause'; };
+      btn.onclick = () => tune.paused ? tune.play() : tune.pause();
+      box.append(btn);
+    }
+    box.append(grid);
+    view.root.querySelector('.v').append(box);
+    view.audio = { box, tune };
+    view.play();
+    const list = [];
+    let max = '', busy = false;
+    const load = async () => {
+      if (busy || max === null) return;
+      busy = true;
+      try {
+        const j = await api('/api/v1/clips/music/', new URLSearchParams({ audio_cluster_id: a.id, original_sound_audio_asset_id: a.id, max_id: max }));
+        for (const { media: m } of j.items || []) {
+          const item = { code: m.code, thumb: smallOf(nodes(m)[0]) }, img = el('img');
+          list.push(item);
+          img.src = item.thumb;
+          img.onclick = () => { tune?.pause(); openView(item.code, undefined, list); };
+          grid.append(img);
+        }
+        max = j.paging_info?.more_available ? j.paging_info.max_id : null;
+        const n = j.metadata?.media_count?.clips_count;
+        if (n) count.textContent = `${short(n)} reels`;
+      } catch (x) {
+        max = null;
+        const open = el('button', 'apb', `${x.message}: open on Instagram`);
+        open.onclick = () => location.assign(a.url);
+        box.append(open);
+      }
+      busy = false;
+    };
+    box.onscroll = () => { if (box.scrollTop + box.clientHeight > box.scrollHeight - 600) load(); };
+    load();
   };
   const closeMenu = () => { view.menu?.remove(); view.menu = null; };
   const toast = text => {
@@ -552,7 +637,7 @@ svg{width:28px;height:28px;display:block}
     });
     item('Copy link', () => navigator.clipboard.writeText(`https://www.instagram.com/p/${code}/`).then(() => toast('Link copied')));
     const a = audio(m);
-    if (a) item('Go to audio', () => location.assign(a.url));
+    if (a) item('Go to audio', () => openAudio(a));
     item('Turn off this viewer', () => {
       setOff(true);
       const here = view.route !== undefined && location.pathname.includes(code);
@@ -599,7 +684,14 @@ svg{width:28px;height:28px;display:block}
     sk.onpointerdown = e => { sk.setPointerCapture(e.pointerId); sk.classList.add('drag'); seek(e); };
     sk.onpointermove = e => { if (sk.classList.contains('drag')) seek(e); };
     sk.onpointerup = sk.onpointercancel = () => sk.classList.remove('drag');
-    track.onscroll = () => { sk.hidden = !video(); count.textContent = `${Math.round(track.scrollLeft / track.clientWidth) + 1}/${all.length}`; play(); };
+    const ds = el('div', 'ds');
+    const mark = () => {
+      const i = Math.round(track.scrollLeft / track.clientWidth) || 0, n = all.length, from = Math.max(0, Math.min(i - 3, n - 7));
+      ds.replaceChildren(...Array.from({ length: Math.min(n, 7) }, (_, k) =>
+        el('i', `${from + k === i ? 'on' : ''}${(k === 0 && from > 0) || (k === 6 && from + 7 < n) ? ' sm' : ''}`)));
+    };
+    mark();
+    track.onscroll = () => { mark(); sk.hidden = !video(); count.textContent = `${Math.round(track.scrollLeft / track.clientWidth) + 1}/${all.length}`; play(); };
     const act = (icon, label, fn) => {
       const b = el('button'), t = el('span', '', label);
       b.innerHTML = svg(icon);
@@ -630,7 +722,7 @@ svg{width:28px;height:28px;display:block}
       const b = el('button'), art = el('img', 'au');
       art.src = song.img || user.profile_pic_url || '';
       b.append(art);
-      b.onclick = () => location.assign(song.url);
+      b.onclick = () => openAudio(song);
       actions.append(b);
     }
     let last = 0, timer;
@@ -645,26 +737,39 @@ svg{width:28px;height:28px;display:block}
         pop.animate([{ opacity: 0, scale: 0.5 }, { opacity: 1, scale: 1.2 }, { opacity: 0, scale: 1 }], 700).onfinish = () => pop.remove();
         if (!m.has_liked) like.click();
       } else if (v.tagName === 'VIDEO') timer = setTimeout(() => v.paused ? v.play() : v.pause(), 300);
+      else if (page.song) timer = setTimeout(() => { page.paused = !page.paused; view?.play(); toast(page.paused ? 'Music paused' : 'Music on'); }, 300);
       last = now;
     };
     const info = el('div', 'i'), who = el('div', 'u'), pic = el('img'), cap = el('div', 'c', m.caption?.text || '');
     pic.src = user.profile_pic_url || '';
     who.append(pic, el('span', '', `${user.username || ''}${user.is_verified ? ' ✓' : ''}`));
-    who.onclick = () => location.assign(`/${user.username}/`);
+    who.onclick = () => location.pathname === `/${user.username}/` ? closeView() : location.assign(`/${user.username}/`);
     cap.onclick = () => cap.classList.toggle('open');
     info.append(who, cap);
-    const sub = m.location?.name || song?.title;
+    const sub = song?.title ? `♫ ${song.artist ? `${song.artist} • ` : ''}${song.title}` : m.location?.name;
     if (sub) {
       const line = el('div', 'sub', sub);
-      if (!m.location?.name) line.onclick = () => location.assign(song.url);
+      if (song?.title) line.onclick = () => openAudio(song);
       info.append(line);
     }
-    page.replaceChildren(track, actions, info, sk, ...(all.length > 1 ? [count] : []));
+    page.style.setProperty('--h', `${50 * (all[0].original_height / all[0].original_width || 1.25)}vw`);
+    page.song?.pause();
+    page.song = null;
+    if (song?.src && !all.every(isVid)) {
+      const tune = new Audio(song.src);
+      tune.currentTime = song.start;
+      tune.ontimeupdate = () => { if (tune.currentTime >= song.start + song.len) tune.currentTime = song.start; };
+      tune.onended = () => { tune.currentTime = song.start; tune.play(); };
+      page.song = tune;
+    }
+    page.replaceChildren(track, actions, info, sk, ...(all.length > 1 ? [ds] : []), ...(all.length > 1 ? [count] : []));
     play();
   };
 
-  const openView = (code, route) => {
-    closeView();
+  const openView = (code, route, list) => {
+    const prev = list ? view : null;
+    if (prev) prev.stop();
+    else while (view) closeView();
     document.querySelectorAll('video').forEach(v => v.pause());
     const host = el('div'), root = host.attachShadow({ mode: 'open' }), box = el('div', 'v'), scroller = el('div', 's');
     const top = el('div', 'top'), back = el('button');
@@ -686,24 +791,35 @@ svg{width:28px;height:28px;display:block}
     };
     const grid = () => [...document.querySelectorAll('main a[href]')].filter(x => !x.closest('article'))
       .map(x => ({ code: codeOf(x.getAttribute('href')), thumb: x.querySelector('img')?.src }));
-    if (route === undefined) add(grid());
-    const solo = route !== undefined || !items.length;
+    if (list) add(list);
+    else if (route === undefined) add(grid());
+    const solo = !list && route !== undefined || !list && !items.length;
     const owner = !solo ? location.pathname.match(/^\/(?!(?:explore|reels|direct)\/)([\w.]+)\/?$/)?.[1] : route || '';
     if (!items.some(i => i.code === code)) add([{ code }], true);
     box.append(scroller, top);
     root.append(el('style', '', VIEW_CSS), box);
     document.documentElement.append(host);
     view = { host, root, sheet: null, y: scrollY, route: route === undefined ? undefined : route };
-    let cur, uid, cursor = '', busy = false, done = false;
+    let cur, uid, cursor = '', busy = false, done = !!list;
     const alive = () => view?.host === host;
-    const play = () => pages.forEach((p, i) => p.querySelectorAll('video').forEach(v => {
-      const t = v.parentElement;
-      if (i === cur && Math.round(t.scrollLeft / t.clientWidth) === [...t.children].indexOf(v)) v.play().catch(() => {});
-      else v.pause();
-    }));
+    const play = () => pages.forEach((p, i) => {
+      const on = i === cur && view?.host === host && !view.audio && !document.hidden;
+      p.querySelectorAll('video').forEach(v => {
+        const t = v.parentElement;
+        if (on && Math.round(t.scrollLeft / t.clientWidth) === [...t.children].indexOf(v)) v.play().catch(() => {});
+        else v.pause();
+      });
+      if (!p.song) return;
+      const t = p.querySelector('.m');
+      if (on && !p.paused && t?.children[Math.round(t.scrollLeft / t.clientWidth) || 0]?.tagName === 'IMG') p.song.play().catch(() => {});
+      else p.song.pause();
+    });
+    const stop = () => pages.forEach(p => { p.song?.pause(); p.querySelectorAll('video').forEach(v => v.pause()); });
+    Object.assign(view, { prev, play, stop });
     const feed = async max => {
       const j = await api(`/api/v1/feed/user/${uid}/?count=12${max ? `&max_id=${max}` : ''}`);
       const list = (j.items || []).map(m => {
+        m.ftlApi = 1;
         media.set(m.code, m);
         return { code: m.code, thumb: smallOf(nodes(m)[0]) };
       });
@@ -742,7 +858,7 @@ svg{width:28px;height:28px;display:block}
       cur = i;
       pages.forEach((p, j) => {
         if (Math.abs(j - i) <= 1) fill(p, items[j].code, items[j].thumb, play);
-        else if (Math.abs(j - i) > 2 && p.dataset.on) { delete p.dataset.on; p.replaceChildren(); }
+        else if (Math.abs(j - i) > 2 && p.dataset.on) { delete p.dataset.on; p.song?.pause(); p.song = null; p.replaceChildren(); }
       });
       play();
       if (i >= items.length - 3) more();
@@ -792,6 +908,7 @@ svg{width:28px;height:28px;display:block}
     if (view?.route !== undefined) closeView();
     if (r && !view && !off() && document.cookie.includes('ds_user_id=')) openView(r[2], r[1] || '');
   };
+  addEventListener('visibilitychange', () => view?.play());
   addEventListener('popstate', () => setTimeout(route));
   addEventListener('DOMContentLoaded', route);
   addEventListener('play', e => { if (view) e.target.pause?.(); }, true);
@@ -844,6 +961,7 @@ svg{width:28px;height:28px;display:block}
     if (view) {
       if (view.menu) closeMenu();
       else if (view.sheet) closeComments();
+      else if (view.audio) closeAudio();
       else if (view.route !== undefined) return 0;
       else closeView();
       return -1;
