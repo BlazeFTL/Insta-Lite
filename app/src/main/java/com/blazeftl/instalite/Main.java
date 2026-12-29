@@ -1,18 +1,22 @@
 package com.blazeftl.instalite;
 
 import android.app.Activity;
+import android.app.DownloadManager;
 import android.content.*;
 import android.graphics.Bitmap;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.Environment;
 import android.os.SystemClock;
 import android.view.MotionEvent;
 import android.view.View;
 import android.webkit.*;
 import android.widget.FrameLayout;
+import android.widget.Toast;
 import androidx.webkit.*;
 import java.io.*;
 import java.util.*;
+import org.json.JSONObject;
 
 public class Main extends Activity {
   private static final String HOME = "https://www.instagram.com/";
@@ -84,6 +88,10 @@ public class Main extends Activity {
       @Override public WebResourceResponse shouldInterceptRequest(WebResourceRequest r) { return block(r); }
     });
 
+    if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER))
+      WebViewCompat.addWebMessageListener(web, "ftlSave", Collections.singleton("https://*.instagram.com"),
+          (v, msg, origin, main, reply) -> { if (main) save(msg.getData()); });
+
     boolean early = WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT);
     if (early) WebViewCompat.addDocumentStartJavaScript(web, js, Collections.singleton("https://*.instagram.com"));
 
@@ -132,6 +140,28 @@ public class Main extends Activity {
     });
   }
 
+  private void save(String data) {
+    try {
+      JSONObject o = new JSONObject(data);
+      Uri u = Uri.parse(o.getString("url"));
+      String h = u.getHost();
+      if (!"https".equals(u.getScheme()) || h == null || !h.matches("(.*\\.)?(fbcdn\\.net|cdninstagram\\.com)")) return;
+      String user = clean(o.getString("user"));
+      DownloadManager.Request r = new DownloadManager.Request(u)
+          .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+          .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, "Insta Lite/" + user + "/" + clean(o.getString("name")));
+      ((DownloadManager) getSystemService(DOWNLOAD_SERVICE)).enqueue(r);
+      Toast.makeText(this, "Saving to Download/Insta Lite/" + user, Toast.LENGTH_SHORT).show();
+    } catch (Exception e) {
+      Toast.makeText(this, "Download failed: " + e.getMessage(), Toast.LENGTH_LONG).show();
+    }
+  }
+
+  private static String clean(String s) {
+    s = s.replaceAll("[\\\\/:*?\"<>|\\p{Cntrl}]", "_").replaceAll("^\\.+", "");
+    return s.isEmpty() ? "instagram" : s;
+  }
+
   @Override protected void onActivityResult(int req, int res, Intent d) {
     if (req != 1 || files == null) return;
     Uri[] out = null;
@@ -152,6 +182,7 @@ public class Main extends Activity {
       if (web == null) return;
       float top = 0;
       try { top = Float.parseFloat(r); } catch (NumberFormatException ignored) {}
+      if (top < 0) return;
       long now = SystemClock.uptimeMillis();
       if (top > 0 && now - lastTap > 2000) {
         lastTap = now;
