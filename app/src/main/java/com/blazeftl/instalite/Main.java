@@ -3,15 +3,19 @@ package com.blazeftl.instalite;
 import android.app.Activity;
 import android.app.DownloadManager;
 import android.content.*;
+import android.content.res.Configuration;
 import android.graphics.Bitmap;
+import android.graphics.Color;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Environment;
 import android.os.SystemClock;
+import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
 import android.webkit.*;
 import android.widget.FrameLayout;
+import android.widget.ProgressBar;
 import android.widget.Toast;
 import androidx.webkit.*;
 import java.io.*;
@@ -21,23 +25,33 @@ import org.json.JSONObject;
 public class Main extends Activity {
   private static final String HOME = "https://www.instagram.com/";
   private FrameLayout root;
-  private WebView web;
-  private View full;
+  private WebView web, post;
+  private View full, spin;
   private ValueCallback<Uri[]> files;
-  private String js = "";
+  private String js = "", lastUrl;
   private long lastTap;
+  private boolean pending, shown;
+  private int base;
+  private final Runnable reveal = this::reveal;
 
   @Override protected void onCreate(Bundle b) {
     super.onCreate(b);
     try (InputStream in = getAssets().open("inject.js")) {
       js = new Scanner(in, "UTF-8").useDelimiter("\\A").next();
     } catch (IOException ignored) {}
+    ServiceWorkerController.getInstance().setServiceWorkerClient(new ServiceWorkerClient() {
+      @Override public WebResourceResponse shouldInterceptRequest(WebResourceRequest r) { return block(r); }
+    });
     root = new FrameLayout(this);
-    web = new WebView(this);
+    web = create(false);
     root.addView(web);
+    spin = new ProgressBar(this);
+    spin.setVisibility(View.GONE);
+    root.addView(spin, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
     setContentView(root);
-    setup();
-    if (b == null || web.restoreState(b) == null) open(getIntent());
+    String saved = b == null ? null : b.getString("url");
+    if (saved != null) web.loadUrl(saved);
+    else if (b == null || web.restoreState(b) == null) open(getIntent());
   }
 
   private void open(Intent i) {
@@ -62,8 +76,9 @@ public class Main extends Activity {
     return new WebResourceResponse("text/plain", "utf-8", 200, "OK", head, new ByteArrayInputStream(new byte[0]));
   }
 
-  private void setup() {
-    WebSettings s = web.getSettings();
+  private WebView create(boolean sheet) {
+    WebView w = new WebView(this);
+    WebSettings s = w.getSettings();
     s.setJavaScriptEnabled(true);
     s.setDomStorageEnabled(true);
     s.setDatabaseEnabled(true);
@@ -80,25 +95,24 @@ public class Main extends Activity {
     if (WebViewFeature.isFeatureSupported(WebViewFeature.REQUESTED_WITH_HEADER_ALLOW_LIST))
       WebSettingsCompat.setRequestedWithHeaderOriginAllowList(s, Collections.emptySet());
 
-    CookieManager.getInstance().setAcceptThirdPartyCookies(web, true);
-    web.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, true);
-    web.setOverScrollMode(View.OVER_SCROLL_NEVER);
+    CookieManager.getInstance().setAcceptThirdPartyCookies(w, true);
+    w.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false);
+    w.setOverScrollMode(View.OVER_SCROLL_NEVER);
+    boolean night = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
+    w.setBackgroundColor(night ? Color.BLACK : Color.WHITE);
 
-    ServiceWorkerController.getInstance().setServiceWorkerClient(new ServiceWorkerClient() {
-      @Override public WebResourceResponse shouldInterceptRequest(WebResourceRequest r) { return block(r); }
-    });
-
+    String script = sheet ? "window.__ftlPage=1;\n" + js : js;
     if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER))
-      WebViewCompat.addWebMessageListener(web, "ftlSave", Collections.singleton("https://*.instagram.com"),
-          (v, msg, origin, main, reply) -> { if (main) save(msg.getData()); });
+      WebViewCompat.addWebMessageListener(w, "ftlSave", Collections.singleton("https://*.instagram.com"),
+          (v, msg, origin, main, reply) -> { if (main) message(v, msg.getData()); });
 
     boolean early = WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT);
-    if (early) WebViewCompat.addDocumentStartJavaScript(web, js, Collections.singleton("https://*.instagram.com"));
+    if (early) WebViewCompat.addDocumentStartJavaScript(w, script, Collections.singleton("https://*.instagram.com"));
 
-    web.setWebViewClient(new WebViewClient() {
+    w.setWebViewClient(new WebViewClient() {
       @Override public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) { return block(r); }
       @Override public void onPageStarted(WebView v, String url, Bitmap icon) {
-        if (!early) v.evaluateJavascript(js, null);
+        if (!early) v.evaluateJavascript(script, null);
       }
       @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
         Uri u = r.getUrl();
@@ -109,15 +123,22 @@ public class Main extends Activity {
         return true;
       }
       @Override public boolean onRenderProcessGone(WebView v, RenderProcessGoneDetail d) {
+        boolean main = v == web;
+        if (main) lastUrl = v.getUrl();
         root.removeView(v);
         v.destroy();
-        web = null;
-        recreate();
+        if (main) {
+          web = null;
+          recreate();
+        } else if (v == post) {
+          post = null;
+          drop();
+        }
         return true;
       }
     });
 
-    web.setWebChromeClient(new WebChromeClient() {
+    w.setWebChromeClient(new WebChromeClient() {
       @Override public boolean onShowFileChooser(WebView v, ValueCallback<Uri[]> cb, FileChooserParams p) {
         if (files != null) files.onReceiveValue(null);
         files = cb;
@@ -138,23 +159,70 @@ public class Main extends Activity {
         getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_VISIBLE);
       }
     });
+    return w;
   }
 
-  private void save(String data) {
+  private void message(WebView v, String data) {
     try {
       JSONObject o = new JSONObject(data);
-      Uri u = Uri.parse(o.getString("url"));
-      String h = u.getHost();
-      if (!"https".equals(u.getScheme()) || h == null || !h.matches("(.*\\.)?(fbcdn\\.net|cdninstagram\\.com)")) return;
-      String user = clean(o.getString("user"));
-      DownloadManager.Request r = new DownloadManager.Request(u)
-          .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-          .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, "Insta Lite/" + user + "/" + clean(o.getString("name")));
-      ((DownloadManager) getSystemService(DOWNLOAD_SERVICE)).enqueue(r);
-      Toast.makeText(this, "Saving to Download/Insta Lite/" + user, Toast.LENGTH_SHORT).show();
+      if (o.has("open")) { if (v == web) openPost(o.getString("open")); }
+      else if (o.has("ready")) { if (v == post) reveal(); }
+      else if (o.has("back")) onBackPressed();
+      else save(o);
     } catch (Exception e) {
-      Toast.makeText(this, "Download failed: " + e.getMessage(), Toast.LENGTH_LONG).show();
+      Toast.makeText(this, "Error: " + e.getMessage(), Toast.LENGTH_LONG).show();
     }
+  }
+
+  private void openPost(String url) {
+    Uri u = Uri.parse(url);
+    if (!internal(u) || pending || shown) return;
+    pending = true;
+    spin.setVisibility(View.VISIBLE);
+    spin.bringToFront();
+    if (post == null) {
+      post = create(true);
+      root.addView(post, 0);
+      post.loadUrl(url);
+    } else {
+      post.onResume();
+      post.evaluateJavascript("window.__ftlGo?window.__ftlGo(" + JSONObject.quote(u.getPath()) + "):location.assign("
+          + JSONObject.quote(url) + ")", null);
+    }
+    root.postDelayed(reveal, 6000);
+  }
+
+  private void reveal() {
+    root.removeCallbacks(reveal);
+    if (!pending || post == null) return;
+    pending = false;
+    shown = true;
+    spin.setVisibility(View.GONE);
+    post.bringToFront();
+    base = post.copyBackForwardList().getCurrentIndex();
+  }
+
+  private void drop() {
+    root.removeCallbacks(reveal);
+    pending = shown = false;
+    spin.setVisibility(View.GONE);
+    if (post != null) {
+      post.evaluateJavascript("document.querySelectorAll('video').forEach(v=>v.pause())", null);
+      post.onPause();
+    }
+    if (web != null) web.bringToFront();
+  }
+
+  private void save(JSONObject o) throws Exception {
+    Uri u = Uri.parse(o.getString("url"));
+    String h = u.getHost();
+    if (!"https".equals(u.getScheme()) || h == null || !h.matches("(.*\\.)?(fbcdn\\.net|cdninstagram\\.com)")) return;
+    String user = clean(o.getString("user"));
+    DownloadManager.Request r = new DownloadManager.Request(u)
+        .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+        .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, "Insta Lite/" + user + "/" + clean(o.getString("name")));
+    ((DownloadManager) getSystemService(DOWNLOAD_SERVICE)).enqueue(r);
+    Toast.makeText(this, "Saving to Download/Insta Lite/" + user, Toast.LENGTH_SHORT).show();
   }
 
   private static String clean(String s) {
@@ -177,36 +245,68 @@ public class Main extends Activity {
   }
 
   @Override public void onBackPressed() {
-    if (full != null) web.evaluateJavascript("document.exitFullscreen()", null);
-    else web.evaluateJavascript("window.__ftlSheet?window.__ftlSheet():0", r -> {
-      if (web == null) return;
+    WebView v = shown ? post : web;
+    if (v == null) return;
+    if (full != null) v.evaluateJavascript("document.exitFullscreen()", null);
+    else if (pending) drop();
+    else v.evaluateJavascript("window.__ftlSheet?window.__ftlSheet():0", r -> {
+      if (v != web && v != post) return;
       float top = 0;
       try { top = Float.parseFloat(r); } catch (NumberFormatException ignored) {}
       if (top < 0) return;
       long now = SystemClock.uptimeMillis();
       if (top > 0 && now - lastTap > 2000) {
         lastTap = now;
-        tap(web.getWidth() / 2f, top * web.getHeight() / 2);
-      } else if (web.canGoBack()) web.goBack();
+        tap(v, v.getWidth() / 2f, top * v.getHeight() / 2);
+      } else if (v == post) {
+        if (v.copyBackForwardList().getCurrentIndex() > base) v.goBack();
+        else drop();
+      } else if (v.canGoBack()) v.goBack();
       else moveTaskToBack(true);
     });
   }
 
-  private void tap(float x, float y) {
+  private void tap(WebView v, float x, float y) {
     long t = SystemClock.uptimeMillis();
     for (int i = 0; i < 2; i++) {
       MotionEvent e = MotionEvent.obtain(t, t + i * 40, i == 0 ? MotionEvent.ACTION_DOWN : MotionEvent.ACTION_UP, x, y, 0);
-      web.dispatchTouchEvent(e);
+      v.dispatchTouchEvent(e);
       e.recycle();
     }
   }
 
-  @Override protected void onNewIntent(Intent i) { super.onNewIntent(i); if (i.getData() != null) open(i); }
-  @Override protected void onSaveInstanceState(Bundle b) { super.onSaveInstanceState(b); if (web != null) web.saveState(b); }
-  @Override protected void onResume() { super.onResume(); if (web != null) { web.onResume(); web.resumeTimers(); } }
+  @Override protected void onNewIntent(Intent i) {
+    super.onNewIntent(i);
+    if (i.getData() == null) return;
+    drop();
+    open(i);
+  }
+
+  @Override protected void onSaveInstanceState(Bundle b) {
+    super.onSaveInstanceState(b);
+    if (web != null) web.saveState(b);
+    else if (lastUrl != null) b.putString("url", lastUrl);
+  }
+
+  @Override protected void onResume() {
+    super.onResume();
+    if (web != null) { web.onResume(); web.resumeTimers(); }
+    if (post != null && (shown || pending)) post.onResume();
+  }
+
   @Override protected void onPause() {
+    if (post != null) post.onPause();
     if (web != null) { web.onPause(); web.pauseTimers(); }
     CookieManager.getInstance().flush();
     super.onPause();
+  }
+
+  @Override protected void onStop() {
+    super.onStop();
+    if (post != null && !shown && !pending) {
+      root.removeView(post);
+      post.destroy();
+      post = null;
+    }
   }
 }

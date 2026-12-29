@@ -22,6 +22,7 @@
     if (!o || typeof o !== 'object') return;
     if (typeof o.code === 'string' && (o.image_versions2 || o.video_versions || o.carousel_media)) {
       if (!media.has(o.code) || usable(o)) media.set(o.code, o);
+      if (media.size > 400) media.delete(media.keys().next().value);
     }
     for (const k in o) collect(o[k]);
   };
@@ -75,7 +76,7 @@
     if (text) e.textContent = text;
     return e;
   };
-  let sheet, pass;
+  let sheet;
   const close = () => { sheet?.remove(); sheet = null; };
   const open = () => {
     close();
@@ -111,32 +112,6 @@
   };
   const download = m => nodes(m).length > 1 ? pick(m) : save(m, [0]);
 
-  const view = async (a, code) => {
-    const o = open(), thumb = el('img');
-    thumb.src = a.querySelector('img').src;
-    o.append(thumb);
-    const go = () => { close(); pass = true; a.click(); pass = false; };
-    const m = await get(code).catch(() => null);
-    if (o !== sheet) return;
-    if (!m || !usable(m)) return go();
-    const strip = el('div', 'ftl-s');
-    for (const n of nodes(m)) {
-      const vid = isVid(n), e = el(vid ? 'video' : 'img');
-      if (vid) { e.controls = e.loop = e.playsInline = true; e.poster = thumbOf(n); }
-      e.src = urlOf(n);
-      strip.append(e);
-    }
-    const play = () => {
-      const i = Math.round(strip.scrollLeft / (strip.clientWidth || 1));
-      [...strip.children].forEach((e, k) => { if (e.play) k === i ? e.play().catch(() => {}) : e.pause(); });
-    };
-    strip.onscroll = play;
-    const user = (m.user || m.owner)?.username || '';
-    const cap = el('div', 'ftl-c', `${user} ${m.caption?.text || ''}`);
-    o.replaceChildren(strip, cap, bar(['Back', close], ['Open post', go], ['Download', () => download(m)]));
-    play();
-  };
-
   const postCode = start => {
     const id = start.closest('[id^="clipsoverlay"]')?.id.match(/\d+/)?.[0];
     if (id) return toCode(id);
@@ -159,15 +134,46 @@
       get(postCode(b)).then(download).catch(x => alert(`Download failed: ${x.message}`));
       return;
     }
-    if (pass) return;
+    const send = o => window.ftlSave.postMessage(JSON.stringify(o));
+    if (!window.ftlSave) return;
+    if (window.__ftlPage) {
+      if (!e.target.closest?.('a,button,[role="button"]')?.querySelector('svg[aria-label="Back"]')) return;
+      e.preventDefault();
+      e.stopPropagation();
+      send({ back: 1 });
+      return;
+    }
     const a = e.target.closest?.('main a[href]');
-    if (!a || a.closest('article') || !a.querySelector('img')) return;
-    const code = codeOf(a.getAttribute('href'));
-    if (!code) return;
+    if (!a || a.closest('article') || !/\/(p|reel|tv)\/[\w-]+\/?(\?.*)?$/.test(a.getAttribute('href'))) return;
     e.preventDefault();
     e.stopPropagation();
-    view(a, code);
+    send({ open: a.href });
   }, true);
+
+  if (window.__ftlPage) {
+    const ready = () => window.ftlSave?.postMessage('{"ready":1}');
+    const sig = () => [...document.querySelectorAll('article img,article video')].map(e => e.currentSrc || e.src).join();
+    let timer;
+    const wait = old => {
+      clearInterval(timer);
+      let n = 0;
+      timer = setInterval(() => {
+        const s = sig(), done = s && s !== old;
+        if (!done && ++n < (old ? 60 : 100)) return;
+        clearInterval(timer);
+        if (!done && old) location.reload();
+        else ready();
+      }, 50);
+    };
+    window.__ftlGo = path => {
+      if (location.pathname === path) return ready();
+      const old = sig();
+      history.pushState(null, '', path);
+      dispatchEvent(new PopStateEvent('popstate'));
+      wait(old);
+    };
+    wait('');
+  }
 
   const ICON = '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2.5V16M6.5 10.5 12 16l5.5-5.5M2.5 16v2.5a3 3 0 0 0 3 3h13a3 3 0 0 0 3-3V16"/></svg>';
   const OTHER = 'svg[aria-label="Like"],svg[aria-label="Unlike"],svg[aria-label="Comment"],svg[aria-label="Share"],svg[aria-label="Repost"]';
@@ -235,13 +241,9 @@ article div[style*="min(470px"]:not(div[style*="min(470px"] *){zoom:${z}!importa
 .ftl-reel{display:flex;flex-direction:column;align-items:center;margin-bottom:32px!important}
 .ftl-reel .ftl-dl{margin:-8px;color:#fff}
 .ftl-o{position:fixed;inset:0;z-index:2147483647;display:flex;flex-direction:column;background:#000;color:#fff;font:14px system-ui;touch-action:none}
-.ftl-o>img{flex:1;min-height:0;width:100%;object-fit:contain}
-.ftl-s{flex:1;min-height:0;display:flex;overflow-x:auto;scroll-snap-type:x mandatory;touch-action:pan-x;overscroll-behavior:contain}
-.ftl-s>*{flex:0 0 100%;width:100%;height:100%;object-fit:contain;scroll-snap-align:center}
 .ftl-g{flex:1;min-height:0;overflow:auto;display:grid;grid-template-columns:repeat(3,1fr);gap:4px;align-content:start;touch-action:pan-y;overscroll-behavior:contain}
 .ftl-g img{width:100%;aspect-ratio:1;object-fit:cover}
 .ftl-g img.off{opacity:.3}
-.ftl-c{padding:8px 12px;max-height:12vh;overflow:auto;touch-action:pan-y}
 .ftl-b{display:flex;gap:8px;padding:12px}
 .ftl-b button{flex:1;padding:12px;border:0;border-radius:12px;background:#262626;color:#fff;font-weight:600}`;
     if (!style.isConnected) document.documentElement?.appendChild(style);
