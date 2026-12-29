@@ -15,7 +15,7 @@
   const nodes = m => m.carousel_media?.length ? m.carousel_media : [m];
   const best = l => l?.length ? l.reduce((a, b) => b.width * b.height > a.width * a.height ? b : a) : null;
   const isVid = n => n.media_type === 2 || !!n.video_versions?.length;
-  const urlOf = n => (isVid(n) ? best(n.video_versions) : best(n.image_versions2?.candidates))?.url;
+  const urlOf = n => (isVid(n) ? best(n.video_versions) : best(n.ftlFull || n.image_versions2?.candidates))?.url;
   const smallOf = n => {
     const l = n.image_versions2?.candidates || [];
     return (l.filter(c => c.width >= 320).sort((a, b) => a.width - b.width)[0] || l[0])?.url || '';
@@ -27,7 +27,7 @@
     const c = o.image_versions2?.candidates;
     if (c) {
       const fit = c.filter(i => i.width <= 750);
-      if (fit.some(i => i.width >= 480)) o.image_versions2.candidates = fit;
+      if (fit.some(i => i.width >= 480)) { o.ftlFull = c; o.image_versions2 = { ...o.image_versions2, candidates: fit }; }
     }
     for (const k in o) slim(o[k]);
   };
@@ -41,15 +41,15 @@
       if (!media.has(o.code) || usable(o)) media.set(o.code, o);
       if (media.size > 400) media.delete(media.keys().next().value);
     }
-    for (const k in o) if (!GRID.test(k)) collect(o[k]);
+    for (const k in o) collect(o[k]);
   };
   JSON.parse = function (t, r) {
     const o = parse.call(this, t, r);
     if (typeof t === 'string') {
       if (t.includes(KEY)) clean(o);
       if (t.includes('"image_versions2"')) {
-        if (GRID.test(t)) thin(o);
         collect(o);
+        if (GRID.test(t)) thin(o);
       }
     }
     return o;
@@ -63,15 +63,19 @@
   const codeOf = h => h?.match(/\/(?:p|reels?|tv)\/(?!audio\/)([\w-]{5,})/)?.[1];
   const toId = c => [...(c.length > 28 ? c.slice(0, -28) : c)].reduce((n, ch) => n * 64n + BigInt(ABC.indexOf(ch)), 0n).toString();
   const toCode = id => { let n = BigInt(id), s = ''; while (n) { s = ABC[Number(n % 64n)] + s; n /= 64n; } return s; };
-  const get = async code => {
-    let m = media.get(code);
-    if (m && usable(m)) return m;
-    const r = await fetch(`/api/v1/media/${toId(code)}/info/`, { credentials: 'include', headers: {
+  const api = async (url, body) => {
+    const r = await fetch(url, { method: body === undefined ? 'GET' : 'POST', body, credentials: 'include', headers: {
       'X-IG-App-ID': '936619743392459',
       'X-Requested-With': 'XMLHttpRequest',
       'X-CSRFToken': document.cookie.match(/csrftoken=([^;]+)/)?.[1] || ''
     } });
-    m = (await r.json()).items[0];
+    if (!r.ok) throw Error(`HTTP ${r.status}`);
+    return r.json();
+  };
+  const get = async code => {
+    let m = media.get(code);
+    if (m && usable(m) && m.user && 'caption' in m) return m;
+    m = (await api(`/api/v1/media/${toId(code)}/info/`)).items[0];
     media.set(code, m);
     return m;
   };
@@ -96,7 +100,7 @@
     if (text) e.textContent = text;
     return e;
   };
-  let sheet;
+  let sheet, view;
   const close = () => { sheet?.remove(); sheet = null; };
   const PICK_CSS = `
 :host{all:initial}
@@ -198,31 +202,12 @@ small{font-size:12.5px;color:#64748b}
       get(postCode(b)).then(download).catch(x => alert(`Download failed: ${x.message}`));
       return;
     }
-    const send = o => window.ftlSave.postMessage(JSON.stringify(o));
-    if (!window.ftlSave) return;
-    if (window.__ftlPage) {
-      if (!e.target.closest?.('a,button,[role="button"]')?.querySelector('svg[aria-label="Back"]')) return;
-      e.preventDefault();
-      e.stopPropagation();
-      send({ back: 1 });
-      return;
-    }
     const a = e.target.closest?.('main a[href]');
-    if (!a || a.closest('article') || !/\/(p|reel|tv)\/[\w-]+\/?(\?.*)?$/.test(a.getAttribute('href'))) return;
+    if (!a || a.closest('article') || !codeOf(a.getAttribute('href'))) return;
     e.preventDefault();
     e.stopPropagation();
-    send({ open: a.href });
+    openView(a);
   }, true);
-
-  if (window.__ftlPage) {
-    const code = codeOf(location.pathname);
-    let n = 0;
-    const timer = setInterval(() => {
-      if (!document.querySelector(`article a[href*="/${code}/"]`) && ++n < 80) return;
-      clearInterval(timer);
-      window.ftlSave?.postMessage('{"ready":1}');
-    }, 50);
-  }
 
   if (window.__ftlNext) {
     let n = 0;
@@ -234,7 +219,7 @@ small{font-size:12.5px;color:#64748b}
     }, 50);
   }
 
-  if (!window.__ftlPage) {
+  {
     const PAGE = /^\/(?!(reels|explore|direct|accounts|stories)\/?$)([\w.]+\/?)?$/;
     let x0, y0 = null, dy = 0, dot;
     const end = () => { y0 = null; dot?.remove(); dot = null; };
@@ -246,7 +231,7 @@ small{font-size:12.5px;color:#64748b}
     addEventListener('touchstart', e => {
       end();
       dy = 0;
-      if (e.touches.length === 1 && !sheet && PAGE.test(location.pathname) && !busy(e.target)) ({ clientX: x0, clientY: y0 } = e.touches[0]);
+      if (e.touches.length === 1 && !sheet && !view && PAGE.test(location.pathname) && !busy(e.target)) ({ clientX: x0, clientY: y0 } = e.touches[0]);
     }, { capture: true, passive: true });
     addEventListener('touchmove', e => {
       if (y0 === null) return;
@@ -270,6 +255,156 @@ small{font-size:12.5px;color:#64748b}
     }, { capture: true, passive: true });
     addEventListener('touchcancel', end, { capture: true, passive: true });
   }
+
+  const svg = d => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="${d}"/></svg>`;
+  const HEART = 'M12 20.500C7 17 3 13.500 3 8.800 3 6 5 4 7.600 4c1.900 0 3.500 1 4.400 2.700C12.900 5 14.500 4 16.400 4 19 4 21 6 21 8.800c0 4.700-4 8.200-9 11.700Z';
+  const CHAT = 'M20.500 17A9.500 9.500 0 1 0 17 20.500l4 .5Z', SHARE = 'M22 3 9.500 10.500M22 3l-7 18-3.500-10.500L2 7Z';
+  const SAVE = 'M12 3v12m-5-5 5 5 5-5M4 20h16', BACK = 'M20 12H4m7-7-7 7 7 7';
+  const VIEW_CSS = `
+:host{all:initial}
+*{box-sizing:border-box;margin:0;padding:0;font-family:system-ui,Roboto,sans-serif;-webkit-tap-highlight-color:transparent}
+.v{position:fixed;inset:0;z-index:2147483646;background:#000;color:#fff;font-size:14px}
+button{background:none;border:0;color:inherit;font:inherit}
+svg{width:28px;height:28px;display:block}
+.top{position:absolute;left:0;right:0;top:0;height:52px;display:flex;align-items:center;gap:16px;padding:0 12px;font-size:19px;font-weight:700;text-shadow:0 1px 3px #000}
+.s,.m{height:100%;overscroll-behavior:contain;scrollbar-width:none}
+.s{overflow-y:auto;scroll-snap-type:y mandatory}
+.p{position:relative;height:100%;overflow:hidden;scroll-snap-align:start;scroll-snap-stop:always}
+.m{display:flex;overflow-x:auto;scroll-snap-type:x mandatory}
+.m>*,.th{flex:0 0 100%;width:100%;height:100%;object-fit:contain;scroll-snap-align:start;scroll-snap-stop:always}
+.n{position:absolute;right:10px;top:60px;padding:5px 10px;border-radius:99px;background:#0008}
+.a{position:absolute;right:8px;bottom:20px;display:flex;flex-direction:column;gap:18px;filter:drop-shadow(0 1px 3px #000a)}
+.a button{display:flex;flex-direction:column;align-items:center;gap:4px;font-size:12px}
+.liked svg{fill:#ff3040;color:#ff3040}
+.i{position:absolute;left:12px;right:60px;bottom:18px;text-shadow:0 1px 3px #000}
+.u{display:flex;align-items:center;gap:8px;font-weight:700}
+.u img{width:36px;height:36px;border-radius:50%}
+.c{margin-top:8px;white-space:pre-wrap;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:1;overflow:hidden}
+.c.open{-webkit-line-clamp:unset;max-height:40vh;overflow:auto;background:#000a}
+.sub{margin-top:6px;font-size:12px}
+.bar{position:absolute;left:0;bottom:0;height:3px;width:0;background:#fff}
+.sh{position:absolute;left:0;right:0;bottom:0;height:68%;display:flex;flex-direction:column;background:#262629;border-radius:20px 20px 0 0}
+.l{flex:1;overflow:auto;padding:16px;overscroll-behavior:contain}
+.l p{margin-bottom:16px;white-space:pre-wrap}
+.f{display:flex;gap:10px;padding:10px}
+.f input{flex:1;min-width:0;background:#3a3a3e;border:0;border-radius:99px;padding:10px 14px;color:#fff;font-size:14px}`;
+  const short = n => n > 0 ? new Intl.NumberFormat('en', { notation: 'compact' }).format(n) : '';
+  const shot = n => {
+    const r = n.original_height / n.original_width, l = n.ftlFull || n.image_versions2?.candidates || [];
+    return l.filter(c => c.width >= 1000 && !(Math.abs(c.height / c.width - r) > 0.02)).sort((a, b) => a.width - b.width)[0]?.url || best(l)?.url || '';
+  };
+  const closeView = () => { view?.host.remove(); view = null; };
+
+  const comments = async pk => {
+    if (view.sheet) return;
+    const box = el('div', 'sh'), list = el('div', 'l', 'Loading…'), form = el('form', 'f'), input = el('input'), ok = el('button', '', 'Post');
+    input.placeholder = 'Add a comment…';
+    form.append(input, ok);
+    box.append(list, form);
+    view.root.querySelector('.v').append(box);
+    view.sheet = box;
+    const row = (name, text) => { const p = el('p'); p.append(el('b', '', `${name} `), text); return p; };
+    form.onsubmit = async e => {
+      e.preventDefault();
+      const text = input.value.trim();
+      if (!text) return;
+      ok.disabled = true;
+      try {
+        await api(`/api/v1/web/comments/${pk}/add/`, new URLSearchParams({ comment_text: text }));
+        list.prepend(row('You', text));
+        input.value = '';
+      } catch (x) { alert(`Comment failed: ${x.message}`); }
+      ok.disabled = false;
+    };
+    try {
+      const j = await api(`/api/v1/media/${pk}/comments/?can_support_threading=true&permalink_enabled=false`);
+      list.replaceChildren(...(j.comments || []).map(c => row(c.user.username, c.text || '')));
+    } catch (x) { list.textContent = x.message; }
+  };
+
+  const fill = async (page, code, thumb, play) => {
+    if (page.dataset.on) return;
+    const token = page.dataset.on = String(Math.random());
+    if (thumb) { const t = el('img', 'th'); t.src = thumb; page.replaceChildren(t); }
+    let m;
+    try { m = await get(code); } catch (x) { delete page.dataset.on; page.append(el('div', 'n', x.message)); return; }
+    if (page.dataset.on !== token) return;
+    const all = nodes(m), user = m.user || m.owner || {}, pk = m.pk || toId(code);
+    const track = el('div', 'm'), bar = el('div', 'bar'), count = el('div', 'n', `1/${all.length}`);
+    for (const n of all) {
+      const node = el(isVid(n) ? 'video' : 'img');
+      if (isVid(n)) {
+        Object.assign(node, { src: urlOf(n), poster: shot(n), loop: true, playsInline: true, preload: 'metadata' });
+        node.onclick = () => node.paused ? node.play() : node.pause();
+        node.ontimeupdate = () => { bar.style.width = `${node.currentTime / node.duration * 100}%`; };
+      } else node.src = shot(n);
+      track.append(node);
+    }
+    track.onscroll = () => { count.textContent = `${Math.round(track.scrollLeft / track.clientWidth) + 1}/${all.length}`; play(); };
+    const act = (icon, label, fn) => {
+      const b = el('button'), t = el('span', '', label);
+      b.innerHTML = svg(icon);
+      b.append(t);
+      b.onclick = () => fn(b, t);
+      return b;
+    };
+    const actions = el('div', 'a');
+    const like = act(HEART, short(m.like_count), async (b, t) => {
+      const on = !m.has_liked;
+      const flip = v => { m.has_liked = v; m.like_count += v ? 1 : -1; b.classList.toggle('liked', v); t.textContent = short(m.like_count); };
+      flip(on);
+      try { await api(`/api/v1/web/likes/${pk}/${on ? 'like' : 'unlike'}/`, ''); } catch { flip(!on); }
+    });
+    like.classList.toggle('liked', !!m.has_liked);
+    actions.append(like,
+      act(CHAT, short(m.comment_count), () => comments(pk)),
+      act(SHARE, '', () => window.ftlSave?.postMessage(JSON.stringify({ share: `https://www.instagram.com/p/${code}/` }))),
+      act(SAVE, '', () => download(m)));
+    const info = el('div', 'i'), who = el('div', 'u'), pic = el('img'), cap = el('div', 'c', m.caption?.text || '');
+    pic.src = user.profile_pic_url || '';
+    who.append(pic, el('span', '', `${user.username || ''}${user.is_verified ? ' ✓' : ''}`));
+    who.onclick = () => location.assign(`/${user.username}/`);
+    cap.onclick = () => cap.classList.toggle('open');
+    info.append(who, cap);
+    const sub = m.location?.name || m.clips_metadata?.music_info?.music_asset_info?.title;
+    if (sub) info.append(el('div', 'sub', sub));
+    page.replaceChildren(track, actions, info, bar, ...(all.length > 1 ? [count] : []));
+    play();
+  };
+
+  const openView = a => {
+    closeView();
+    const links = [...document.querySelectorAll('main a[href]')].filter(x => !x.closest('article') && codeOf(x.getAttribute('href')));
+    const host = el('div'), root = host.attachShadow({ mode: 'open' }), box = el('div', 'v'), scroller = el('div', 's');
+    const top = el('div', 'top'), back = el('button');
+    back.innerHTML = svg(BACK);
+    back.onclick = closeView;
+    top.append(back, 'Posts');
+    const pages = links.map(() => el('div', 'p'));
+    scroller.append(...pages);
+    box.append(scroller, top);
+    root.append(el('style', '', VIEW_CSS), box);
+    document.documentElement.append(host);
+    view = { host, root, sheet: null };
+    let cur;
+    const play = () => pages.forEach((p, i) => p.querySelectorAll('video').forEach(v => {
+      const t = v.parentElement;
+      if (i === cur && Math.round(t.scrollLeft / t.clientWidth) === [...t.children].indexOf(v)) v.play().catch(() => {});
+      else v.pause();
+    }));
+    const show = i => {
+      cur = i;
+      pages.forEach((p, j) => {
+        if (Math.abs(j - i) <= 1) fill(p, codeOf(links[j].getAttribute('href')), links[j].querySelector('img')?.src, play);
+        else if (Math.abs(j - i) > 2 && p.dataset.on) { delete p.dataset.on; p.replaceChildren(); }
+      });
+      play();
+    };
+    scroller.onscroll = () => { const i = Math.round(scroller.scrollTop / scroller.clientHeight); if (i !== cur && pages[i]) show(i); };
+    const at = Math.max(0, links.indexOf(a));
+    scroller.scrollTop = at * scroller.clientHeight;
+    show(at);
+  };
 
   const ICON = '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2.5V16M6.5 10.5 12 16l5.5-5.5M2.5 16v2.5a3 3 0 0 0 3 3h13a3 3 0 0 0 3-3V16"/></svg>';
   const OTHER = 'svg[aria-label="Like"],svg[aria-label="Unlike"],svg[aria-label="Comment"],svg[aria-label="Share"],svg[aria-label="Repost"]';
@@ -316,6 +451,10 @@ small{font-size:12.5px;color:#64748b}
 
   window.__ftlSheet = () => {
     if (sheet) { close(); return -1; }
+    if (view) {
+      if (view.sheet) { view.sheet.remove(); view.sheet = null; } else closeView();
+      return -1;
+    }
     for (let e = document.elementFromPoint(innerWidth / 2, innerHeight - 5); e && e !== document.body; e = e.parentElement) {
       const r = e.getBoundingClientRect();
       if (r.top > 24 && r.height > innerHeight * 0.3 && r.width > innerWidth * 0.95 && parseFloat(getComputedStyle(e).borderTopLeftRadius) > 0)

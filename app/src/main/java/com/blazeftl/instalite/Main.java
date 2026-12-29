@@ -25,16 +25,14 @@ import org.json.JSONObject;
 public class Main extends Activity {
   private static final String HOME = "https://www.instagram.com/";
   private FrameLayout root;
-  private WebView web, post, next;
+  private WebView web, next;
   private boolean touched;
   private long left;
-  private View full, spin;
+  private View full;
   private ValueCallback<Uri[]> files;
   private String js = "", lastUrl;
   private long lastTap;
-  private boolean pending, shown;
-  private int base;
-  private final Runnable reveal = this::reveal, show = this::show, cancel = this::cancel;
+    private final Runnable cancel = this::cancel;
 
   @Override protected void onCreate(Bundle b) {
     super.onCreate(b);
@@ -47,9 +45,6 @@ public class Main extends Activity {
     root = new FrameLayout(this);
     web = create("");
     root.addView(web);
-    spin = new ProgressBar(this);
-    spin.setVisibility(View.GONE);
-    root.addView(spin, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
     setContentView(root);
     if (b != null) Toast.makeText(this, "InstaLite was restarted by Android", Toast.LENGTH_LONG).show();
     String saved = b == null ? null : b.getString("url");
@@ -135,9 +130,6 @@ public class Main extends Activity {
         if (main) {
           web = null;
           recreate();
-        } else if (v == post) {
-          post = null;
-          drop();
         } else if (v == next) next = null;
         return true;
       }
@@ -170,58 +162,13 @@ public class Main extends Activity {
   private void message(WebView v, String data) {
     try {
       JSONObject o = new JSONObject(data);
-      if (o.has("open")) { if (v == web) openPost(o.getString("open")); }
-      else if (o.has("ready")) { if (v == post) reveal(); else if (v == next) swap(); }
-      else if (o.has("back")) onBackPressed();
+      if (o.has("ready")) { if (v == next) swap(); }
+      else if (o.has("share")) startActivity(Intent.createChooser(
+          new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, o.getString("share")), null));
       else save(o);
     } catch (Exception e) {
       Toast.makeText(this, "Error: " + e.getMessage(), Toast.LENGTH_LONG).show();
     }
-  }
-
-  private void openPost(String url) {
-    Uri u = Uri.parse(url);
-    if (!internal(u) || pending || shown) return;
-    pending = true;
-    spin.setVisibility(View.VISIBLE);
-    spin.bringToFront();
-    post = create("window.__ftlPage=1;\n");
-    root.addView(post, 0);
-    post.loadUrl(url);
-    root.postDelayed(reveal, 10000);
-  }
-
-  private void reveal() {
-    root.removeCallbacks(reveal);
-    if (!pending || post == null) return;
-    post.postVisualStateCallback(0, new WebView.VisualStateCallback() {
-      @Override public void onComplete(long id) { show(); }
-    });
-    root.postDelayed(show, 500);
-  }
-
-  private void show() {
-    root.removeCallbacks(show);
-    if (!pending || post == null) return;
-    pending = false;
-    shown = true;
-    spin.setVisibility(View.GONE);
-    post.bringToFront();
-    base = post.copyBackForwardList().getCurrentIndex();
-  }
-
-  private void drop() {
-    root.removeCallbacks(reveal);
-    root.removeCallbacks(show);
-    pending = shown = false;
-    spin.setVisibility(View.GONE);
-    if (post != null) {
-      WebView old = post;
-      post = null;
-      root.removeView(old);
-      root.post(old::destroy);
-    }
-    if (web != null) web.bringToFront();
   }
 
   private boolean atHome() {
@@ -230,7 +177,7 @@ public class Main extends Activity {
   }
 
   private void refresh() {
-    if (next != null || shown || pending || full != null || !atHome() || web.getScrollY() > 0) return;
+    if (next != null || full != null || !atHome() || web.getScrollY() > 0) return;
     touched = false;
     next = create("window.__ftlNext=1;\n");
     root.addView(next, 0);
@@ -239,7 +186,7 @@ public class Main extends Activity {
   }
 
   private void swap() {
-    if (touched || shown || pending || full != null || !atHome()) {
+    if (touched || full != null || !atHome()) {
       cancel();
       return;
     }
@@ -294,12 +241,11 @@ public class Main extends Activity {
   }
 
   @Override public void onBackPressed() {
-    WebView v = shown ? post : web;
+    WebView v = web;
     if (v == null) return;
     if (full != null) v.evaluateJavascript("document.exitFullscreen()", null);
-    else if (pending) drop();
     else v.evaluateJavascript("window.__ftlSheet?window.__ftlSheet():0", r -> {
-      if (v != web && v != post) return;
+      if (v != web) return;
       float top = 0;
       try { top = Float.parseFloat(r); } catch (NumberFormatException ignored) {}
       if (top < 0) return;
@@ -307,9 +253,6 @@ public class Main extends Activity {
       if (top > 0 && now - lastTap > 2000) {
         lastTap = now;
         tap(v, v.getWidth() / 2f, top * v.getHeight() / 2);
-      } else if (v == post) {
-        if (v.copyBackForwardList().getCurrentIndex() > base) v.goBack();
-        else drop();
       } else if (v.canGoBack()) v.goBack();
       else moveTaskToBack(true);
     });
@@ -327,7 +270,6 @@ public class Main extends Activity {
   @Override protected void onNewIntent(Intent i) {
     super.onNewIntent(i);
     if (i.getData() == null) return;
-    drop();
     open(i);
   }
 
@@ -341,14 +283,12 @@ public class Main extends Activity {
     super.onResume();
     try { startForegroundService(new Intent(this, KeepAlive.class)); } catch (IllegalStateException ignored) {}
     if (web != null) { web.onResume(); web.resumeTimers(); }
-    if (post != null && (shown || pending)) post.onResume();
     if (left > 0 && SystemClock.elapsedRealtime() - left > 30000) refresh();
   }
 
   @Override protected void onPause() {
     cancel();
     left = SystemClock.elapsedRealtime();
-    if (post != null) post.onPause();
     if (web != null) { web.onPause(); web.pauseTimers(); }
     CookieManager.getInstance().flush();
     super.onPause();
