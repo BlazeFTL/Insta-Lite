@@ -32,7 +32,7 @@ public class Main extends Activity {
   private long lastTap;
   private boolean pending, shown;
   private int base;
-  private final Runnable reveal = this::reveal, show = this::show, rest = this::rest;
+  private final Runnable reveal = this::reveal, show = this::show;
 
   @Override protected void onCreate(Bundle b) {
     super.onCreate(b);
@@ -181,16 +181,9 @@ public class Main extends Activity {
     pending = true;
     spin.setVisibility(View.VISIBLE);
     spin.bringToFront();
-    if (post == null) {
-      post = create(true);
-      root.addView(post, 0);
-      post.loadUrl(url);
-    } else {
-      root.removeCallbacks(rest);
-      post.onResume();
-      post.evaluateJavascript("window.__ftlGo?window.__ftlGo(" + JSONObject.quote(u.getPath()) + "):location.assign("
-          + JSONObject.quote(url) + ")", null);
-    }
+    post = create(true);
+    root.addView(post, 0);
+    post.loadUrl(url);
     root.postDelayed(reveal, 10000);
   }
 
@@ -219,14 +212,12 @@ public class Main extends Activity {
     pending = shown = false;
     spin.setVisibility(View.GONE);
     if (post != null) {
-      post.evaluateJavascript("window.__ftlHide?window.__ftlHide():document.querySelectorAll('video').forEach(v=>v.pause())", null);
-      root.postDelayed(rest, 500);
+      WebView old = post;
+      post = null;
+      root.removeView(old);
+      root.post(old::destroy);
     }
     if (web != null) web.bringToFront();
-  }
-
-  private void rest() {
-    if (post != null && !shown && !pending) post.onPause();
   }
 
   private void save(JSONObject o) throws Exception {
@@ -321,14 +312,5 @@ public class Main extends Activity {
   @Override protected void onDestroy() {
     if (isFinishing()) stopService(new Intent(this, KeepAlive.class));
     super.onDestroy();
-  }
-
-  @Override protected void onStop() {
-    super.onStop();
-    if (post != null && !shown && !pending) {
-      root.removeView(post);
-      post.destroy();
-      post = null;
-    }
   }
 }

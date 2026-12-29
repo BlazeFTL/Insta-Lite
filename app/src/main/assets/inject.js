@@ -198,49 +198,15 @@ small{font-size:12.5px;color:#64748b}
   }, true);
 
   if (window.__ftlPage) {
-    let timer, cover, run = 0;
-    const uncover = () => { cover?.remove(); cover = null; };
-    const srcOf = e => e?.currentSrc || e?.src || e?.poster || '';
-    const big = root => [...root.querySelectorAll('img,video')].filter(e => e.offsetWidth > 200);
-    const wait = (code, old, reload) => {
-      const id = ++run;
+    const code = codeOf(location.pathname);
+    let n = 0;
+    const timer = setInterval(() => {
+      const article = document.querySelector(`article a[href*="/${code}/"]`)?.closest('article');
+      const img = article && [...article.querySelectorAll('img')].find(i => i.offsetWidth > 200);
+      if (!(article && (!img || img.complete)) && ++n < 80) return;
       clearInterval(timer);
-      let n = 0;
-      timer = setInterval(() => {
-        const a = [...document.querySelectorAll(`article a[href*="/${code}/"]`)].map(x => x.closest('article')).find(x => x.offsetWidth);
-        const m = a && big(a)[0];
-        const stale = !m || old.has(srcOf(m));
-        const done = !stale && (m.tagName === 'VIDEO' || m.complete);
-        if (!done && ++n < 80) return;
-        clearInterval(timer);
-        if (!done && reload && stale) return location.reload();
-        (m?.decode?.() || Promise.resolve()).catch(() => {}).then(() => {
-          if (id !== run) return;
-          uncover();
-          requestAnimationFrame(() => requestAnimationFrame(() => id === run && window.ftlSave?.postMessage('{"ready":1}')));
-        });
-      }, 50);
-    };
-    window.__ftlHide = () => {
-      run++;
-      clearInterval(timer);
-      close();
-      document.querySelectorAll('video').forEach(v => v.pause());
-      uncover();
-      cover = el('div');
-      cover.style.cssText = `position:fixed;inset:0;z-index:2147483647;background:${matchMedia('(prefers-color-scheme:dark)').matches ? '#000' : '#fff'}`;
-      document.documentElement.appendChild(cover);
-    };
-    window.__ftlGo = path => {
-      const code = codeOf(path);
-      if (location.pathname === path) return wait(code, new Set(), false);
-      const old = new Set(big(document).map(srcOf).filter(Boolean));
-      scrollTo(0, 0);
-      history.pushState(null, '', path);
-      dispatchEvent(new PopStateEvent('popstate'));
-      wait(code, old, true);
-    };
-    wait(codeOf(location.pathname), new Set(), false);
+      window.ftlSave?.postMessage('{"ready":1}');
+    }, 50);
   }
 
   const ICON = '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2.5V16M6.5 10.5 12 16l5.5-5.5M2.5 16v2.5a3 3 0 0 0 3 3h13a3 3 0 0 0 3-3V16"/></svg>';
