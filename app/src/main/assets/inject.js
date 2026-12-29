@@ -21,19 +21,36 @@
     return (l.filter(c => c.width >= 320).sort((a, b) => a.width - b.width)[0] || l[0])?.url || '';
   };
   const usable = m => nodes(m).every(urlOf);
+  const GRID = /user_timeline_graphql|clips__user|discover__web__explore/;
+  const slim = o => {
+    if (!o || typeof o !== 'object') return;
+    const c = o.image_versions2?.candidates;
+    if (c) {
+      const fit = c.filter(i => i.width <= 750);
+      if (fit.some(i => i.width >= 480)) o.image_versions2.candidates = fit;
+    }
+    for (const k in o) slim(o[k]);
+  };
+  const thin = o => {
+    if (!o || typeof o !== 'object') return;
+    for (const k in o) GRID.test(k) ? slim(o[k]) : thin(o[k]);
+  };
   const collect = o => {
     if (!o || typeof o !== 'object') return;
     if (typeof o.code === 'string' && (o.image_versions2 || o.video_versions || o.carousel_media)) {
       if (!media.has(o.code) || usable(o)) media.set(o.code, o);
       if (media.size > 400) media.delete(media.keys().next().value);
     }
-    for (const k in o) collect(o[k]);
+    for (const k in o) if (!GRID.test(k)) collect(o[k]);
   };
   JSON.parse = function (t, r) {
     const o = parse.call(this, t, r);
     if (typeof t === 'string') {
       if (t.includes(KEY)) clean(o);
-      if (t.includes('"image_versions2"')) collect(o);
+      if (t.includes('"image_versions2"')) {
+        if (GRID.test(t)) thin(o);
+        collect(o);
+      }
     }
     return o;
   };
@@ -201,12 +218,57 @@ small{font-size:12.5px;color:#64748b}
     const code = codeOf(location.pathname);
     let n = 0;
     const timer = setInterval(() => {
-      const article = document.querySelector(`article a[href*="/${code}/"]`)?.closest('article');
-      const img = article && [...article.querySelectorAll('img')].find(i => i.offsetWidth > 200);
-      if (!(article && (!img || img.complete)) && ++n < 80) return;
+      if (!document.querySelector(`article a[href*="/${code}/"]`) && ++n < 80) return;
       clearInterval(timer);
       window.ftlSave?.postMessage('{"ready":1}');
     }, 50);
+  }
+
+  if (window.__ftlNext) {
+    let n = 0;
+    const timer = setInterval(() => {
+      const img = [...document.querySelectorAll('article img')].find(i => i.offsetWidth > 200);
+      if (!img?.complete && ++n < 200) return;
+      clearInterval(timer);
+      if (img) window.ftlSave?.postMessage('{"ready":1}');
+    }, 50);
+  }
+
+  if (!window.__ftlPage) {
+    const PAGE = /^\/(?!(reels|explore|direct|accounts|stories)\/?$)([\w.]+\/?)?$/;
+    let x0, y0 = null, dy = 0, dot;
+    const end = () => { y0 = null; dot?.remove(); dot = null; };
+    const busy = t => {
+      for (; t && t !== document.body; t = t.parentElement)
+        if (t.scrollTop > 0 || t.getAttribute('role') === 'dialog' || getComputedStyle(t).position === 'fixed') return true;
+      return scrollY > 0;
+    };
+    addEventListener('touchstart', e => {
+      end();
+      dy = 0;
+      if (e.touches.length === 1 && !sheet && PAGE.test(location.pathname) && !busy(e.target)) ({ clientX: x0, clientY: y0 } = e.touches[0]);
+    }, { capture: true, passive: true });
+    addEventListener('touchmove', e => {
+      if (y0 === null) return;
+      const t = e.touches[0];
+      dy = t.clientY - y0;
+      if (e.touches.length > 1 || dy < -8 || Math.abs(t.clientX - x0) > Math.max(24, dy)) return end();
+      if (dy < 24) return;
+      if (!dot) {
+        dot = el('div', '', '↻');
+        dot.style.cssText = 'position:fixed;left:50%;top:0;z-index:2147483647;width:40px;height:40px;margin-left:-20px;border-radius:50%;background:#fff;box-shadow:0 2px 10px #0004;font:24px/40px system-ui;text-align:center;pointer-events:none';
+        document.documentElement.appendChild(dot);
+      }
+      dot.style.transform = `translateY(${Math.min(dy / 2, 90)}px) rotate(${dy * 2}deg)`;
+      dot.style.color = dy > 130 ? '#4f46e5' : '#94a3b8';
+    }, { capture: true, passive: true });
+    addEventListener('touchend', () => {
+      if (y0 === null || dy <= 130 || !dot) return end();
+      y0 = null;
+      dot.animate([{ rotate: '0deg' }, { rotate: '360deg' }], { duration: 700, iterations: Infinity });
+      location.reload();
+    }, { capture: true, passive: true });
+    addEventListener('touchcancel', end, { capture: true, passive: true });
   }
 
   const ICON = '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2.5V16M6.5 10.5 12 16l5.5-5.5M2.5 16v2.5a3 3 0 0 0 3 3h13a3 3 0 0 0 3-3V16"/></svg>';
@@ -283,9 +345,9 @@ article div[style*="min(470px"]:not(div[style*="min(470px"] *){zoom:${z}!importa
 
   let pending = 0;
   new MutationObserver(() => {
-    tall();
     pending ||= requestAnimationFrame(() => {
       pending = 0;
+      tall();
       document.querySelectorAll('svg[aria-label="Like"][height="24"],svg[aria-label="Unlike"][height="24"]').forEach(mountReel);
       document.querySelectorAll('svg[aria-label="Save"],svg[aria-label="Remove"]').forEach(mount);
     });

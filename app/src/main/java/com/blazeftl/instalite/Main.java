@@ -25,14 +25,16 @@ import org.json.JSONObject;
 public class Main extends Activity {
   private static final String HOME = "https://www.instagram.com/";
   private FrameLayout root;
-  private WebView web, post;
+  private WebView web, post, next;
+  private boolean touched;
+  private long left;
   private View full, spin;
   private ValueCallback<Uri[]> files;
   private String js = "", lastUrl;
   private long lastTap;
   private boolean pending, shown;
   private int base;
-  private final Runnable reveal = this::reveal, show = this::show;
+  private final Runnable reveal = this::reveal, show = this::show, cancel = this::cancel;
 
   @Override protected void onCreate(Bundle b) {
     super.onCreate(b);
@@ -43,7 +45,7 @@ public class Main extends Activity {
       @Override public WebResourceResponse shouldInterceptRequest(WebResourceRequest r) { return block(r); }
     });
     root = new FrameLayout(this);
-    web = create(false);
+    web = create("");
     root.addView(web);
     spin = new ProgressBar(this);
     spin.setVisibility(View.GONE);
@@ -70,14 +72,15 @@ public class Main extends Activity {
     Uri u = r.getUrl();
     String h = u.getHost(), p = u.getPath();
     if (h == null || p == null || !h.matches("(.*\\.)?(instagram|facebook)\\.com")) return null;
-    if (!(p.startsWith("/ajax/bz") || p.startsWith("/ajax/qm") || p.startsWith("/logging_client_events"))) return null;
+    if (!(p.startsWith("/ajax/bz") || p.startsWith("/ajax/qm") || p.startsWith("/logging_client_events")
+        || p.startsWith("/instagram/login_sync"))) return null;
     Map<String, String> head = new HashMap<>();
     head.put("Access-Control-Allow-Origin", "https://www.instagram.com");
     head.put("Access-Control-Allow-Credentials", "true");
     return new WebResourceResponse("text/plain", "utf-8", 200, "OK", head, new ByteArrayInputStream(new byte[0]));
   }
 
-  private WebView create(boolean sheet) {
+  private WebView create(String flag) {
     WebView w = new WebView(this);
     WebSettings s = w.getSettings();
     s.setJavaScriptEnabled(true);
@@ -102,7 +105,8 @@ public class Main extends Activity {
     boolean night = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
     w.setBackgroundColor(night ? Color.BLACK : Color.WHITE);
 
-    String script = sheet ? "window.__ftlPage=1;\n" + js : js;
+    String script = flag + js;
+    w.setOnTouchListener((v, e) -> { if (v == web) touched = true; return false; });
     if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER))
       WebViewCompat.addWebMessageListener(w, "ftlSave", Collections.singleton("https://*.instagram.com"),
           (v, msg, origin, main, reply) -> { if (main) message(v, msg.getData()); });
@@ -134,7 +138,7 @@ public class Main extends Activity {
         } else if (v == post) {
           post = null;
           drop();
-        }
+        } else if (v == next) next = null;
         return true;
       }
     });
@@ -167,7 +171,7 @@ public class Main extends Activity {
     try {
       JSONObject o = new JSONObject(data);
       if (o.has("open")) { if (v == web) openPost(o.getString("open")); }
-      else if (o.has("ready")) { if (v == post) reveal(); }
+      else if (o.has("ready")) { if (v == post) reveal(); else if (v == next) swap(); }
       else if (o.has("back")) onBackPressed();
       else save(o);
     } catch (Exception e) {
@@ -181,7 +185,7 @@ public class Main extends Activity {
     pending = true;
     spin.setVisibility(View.VISIBLE);
     spin.bringToFront();
-    post = create(true);
+    post = create("window.__ftlPage=1;\n");
     root.addView(post, 0);
     post.loadUrl(url);
     root.postDelayed(reveal, 10000);
@@ -220,6 +224,43 @@ public class Main extends Activity {
     if (web != null) web.bringToFront();
   }
 
+  private boolean atHome() {
+    String url = web == null ? null : web.getUrl();
+    return url != null && "/".equals(Uri.parse(url).getPath());
+  }
+
+  private void refresh() {
+    if (next != null || shown || pending || full != null || !atHome() || web.getScrollY() > 0) return;
+    touched = false;
+    next = create("window.__ftlNext=1;\n");
+    root.addView(next, 0);
+    next.loadUrl(HOME);
+    root.postDelayed(cancel, 15000);
+  }
+
+  private void swap() {
+    if (touched || shown || pending || full != null || !atHome()) {
+      cancel();
+      return;
+    }
+    root.removeCallbacks(cancel);
+    WebView old = web;
+    web = next;
+    next = null;
+    web.bringToFront();
+    root.removeView(old);
+    root.post(old::destroy);
+  }
+
+  private void cancel() {
+    root.removeCallbacks(cancel);
+    if (next == null) return;
+    WebView n = next;
+    next = null;
+    root.removeView(n);
+    root.post(n::destroy);
+  }
+
   private void save(JSONObject o) throws Exception {
     Uri u = Uri.parse(o.getString("url"));
     String h = u.getHost();
@@ -238,6 +279,7 @@ public class Main extends Activity {
   }
 
   @Override protected void onActivityResult(int req, int res, Intent d) {
+    left = 0;
     if (req != 1 || files == null) return;
     Uri[] out = null;
     if (res == RESULT_OK && d != null) {
@@ -300,9 +342,12 @@ public class Main extends Activity {
     try { startForegroundService(new Intent(this, KeepAlive.class)); } catch (IllegalStateException ignored) {}
     if (web != null) { web.onResume(); web.resumeTimers(); }
     if (post != null && (shown || pending)) post.onResume();
+    if (left > 0 && SystemClock.elapsedRealtime() - left > 30000) refresh();
   }
 
   @Override protected void onPause() {
+    cancel();
+    left = SystemClock.elapsedRealtime();
     if (post != null) post.onPause();
     if (web != null) { web.onPause(); web.pauseTimers(); }
     CookieManager.getInstance().flush();
