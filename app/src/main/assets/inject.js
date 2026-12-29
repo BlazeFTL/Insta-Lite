@@ -239,6 +239,12 @@ small{font-size:12.5px;color:#64748b}
       get(postCode(b)).then(download).catch(x => alert(`Download failed: ${x.message}`));
       return;
     }
+    const song = e.target.closest?.('a[href*="/reels/audio/"]');
+    if (song && !off() && audioPage(song)) {
+      e.preventDefault();
+      e.stopPropagation();
+      return;
+    }
     const a = e.target.closest?.('main a[href]');
     if (!a || off() || a.closest('article') || !codeOf(a.getAttribute('href'))) return;
     e.preventDefault();
@@ -297,6 +303,7 @@ small{font-size:12.5px;color:#64748b}
   const HEART = 'M12 20.500C7 17 3 13.500 3 8.800 3 6 5 4 7.600 4c1.900 0 3.500 1 4.400 2.700C12.900 5 14.500 4 16.400 4 19 4 21 6 21 8.800c0 4.700-4 8.200-9 11.700Z';
   const CHAT = 'M20.500 17A9.500 9.500 0 1 0 17 20.500l4 .5Z', SHARE = 'M22 3 9.500 10.500M22 3l-7 18-3.500-10.500L2 7Z';
   const SAVE = 'M12 3v12m-5-5 5 5 5-5M4 20h16', BACK = 'M20 12H4m7-7-7 7 7 7';
+  const NOTE = 'M9 18V5l11-2v13M9 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0Zm11-2a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z';
   const VIEW_CSS = `
 :host{all:initial}
 *{box-sizing:border-box;margin:0;padding:0;font-family:system-ui,Roboto,sans-serif;-webkit-tap-highlight-color:transparent}
@@ -319,6 +326,9 @@ svg{width:28px;height:28px;display:block}
 .c{margin-top:8px;white-space:pre-wrap;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:1;overflow:hidden}
 .c.open{-webkit-line-clamp:unset;max-height:40vh;overflow:auto;background:#000a}
 .sub{margin-top:6px;font-size:12px}
+.sng{display:flex;align-items:center;gap:7px;width:fit-content;max-width:100%;margin-top:10px;padding:5px 10px;border-radius:99px;background:#ffffff14;font-size:12px}
+.sng svg{flex:none;width:12px;height:12px}
+.sng span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .sk{position:absolute;left:0;right:0;bottom:0;height:20px;touch-action:none}
 .sk::before,.bar{content:"";position:absolute;left:0;bottom:0;height:3px;background:#fff}
 .sk::before{right:0;opacity:.25}
@@ -387,8 +397,10 @@ svg{width:28px;height:28px;display:block}
     view.stop();
     view.audio?.tune?.pause();
     view.host.remove();
+    const { done } = view;
     view = view.prev;
     view?.play();
+    done?.();
   };
   const closeComments = () => {
     view.sheet?.remove();
@@ -560,29 +572,35 @@ svg{width:28px;height:28px;display:block}
     view.audio.tune?.pause();
     view.audio.box.remove();
     view.audio = null;
-    view.play();
+    if (view.shell) closeView();
+    else view.play();
   };
   const openAudio = a => {
     if (view.audio) return;
     const box = el('div', 'ap'), head = el('div', 'ah'), back = el('button'), meta = el('div', 'am'), art = el('img');
-    const text = el('div'), count = el('small'), btn = el('button', 'apb', 'Play'), grid = el('div', 'ag');
-    const tune = a.src ? new Audio(a.src) : null;
+    const text = el('div'), title = el('h3'), artist = el('div'), count = el('small'), btn = el('button', 'apb', 'Play'), grid = el('div', 'ag');
+    let tune;
+    const paint = s => {
+      title.textContent = s.title || 'Original audio';
+      artist.textContent = s.artist || '';
+      if (s.img) art.src = s.img;
+      if (tune || !s.src) return;
+      tune = view.audio.tune = new Audio(s.src);
+      tune.currentTime = s.start;
+      tune.onplay = tune.onpause = () => { btn.textContent = tune.paused ? 'Play' : 'Pause'; };
+      btn.hidden = false;
+    };
+    btn.hidden = true;
+    btn.onclick = () => tune.paused ? tune.play() : tune.pause();
     back.innerHTML = svg(BACK);
     back.onclick = closeAudio;
     head.append(back, 'Audio');
-    art.src = a.img || '';
-    text.append(el('h3', '', a.title || 'Original audio'), el('div', '', a.artist || ''), count);
+    text.append(title, artist, count);
     meta.append(art, text);
-    box.append(head, meta);
-    if (tune) {
-      tune.currentTime = a.start;
-      tune.onplay = tune.onpause = () => { btn.textContent = tune.paused ? 'Play' : 'Pause'; };
-      btn.onclick = () => tune.paused ? tune.play() : tune.pause();
-      box.append(btn);
-    }
-    box.append(grid);
+    box.append(head, meta, btn, grid);
     view.root.querySelector('.v').append(box);
-    view.audio = { box, tune };
+    view.audio = { box };
+    paint(a);
     view.play();
     const list = [];
     let max = '', busy = false;
@@ -599,6 +617,8 @@ svg{width:28px;height:28px;display:block}
           grid.append(img);
         }
         max = j.paging_info?.more_available ? j.paging_info.max_id : null;
+        const info = view?.audio?.box === box && audio({ clips_metadata: j.metadata });
+        if (info && (!a.src || !a.title)) paint(info);
         const n = j.metadata?.media_count?.clips_count;
         if (n) count.textContent = `${short(n)} reels`;
       } catch (x) {
@@ -611,6 +631,27 @@ svg{width:28px;height:28px;display:block}
     };
     box.onscroll = () => { if (box.scrollTop + box.clientHeight > box.scrollHeight - 600) load(); };
     load();
+  };
+  const audioPage = link => {
+    const id = link.getAttribute('href').match(/\/reels\/audio\/(\d+)/)?.[1];
+    if (!id || view) return false;
+    let song;
+    for (const m of media.values()) {
+      const s = audio(m);
+      if (s && String(s.id) === id) { song = s; break; }
+    }
+    if (!song) {
+      const parts = (link.querySelector('span')?.textContent || '').split(' · ');
+      song = { id, url: `/reels/audio/${id}/`, img: link.querySelector('img[src]')?.src, artist: parts.length > 1 ? parts.shift() : '', title: parts.join(' · ') };
+    }
+    const playing = [...document.querySelectorAll('video')].filter(v => !v.paused);
+    playing.forEach(v => v.pause());
+    const host = el('div'), root = host.attachShadow({ mode: 'open' });
+    root.append(el('style', '', VIEW_CSS), el('div', 'v'));
+    document.documentElement.append(host);
+    view = { host, root, shell: true, y: scrollY, play: () => {}, stop: () => {}, done: () => playing.forEach(v => v.play().catch(() => {})) };
+    openAudio(song);
+    return true;
   };
   const closeMenu = () => { view.menu?.remove(); view.menu = null; };
   const toast = text => {
@@ -746,12 +787,13 @@ svg{width:28px;height:28px;display:block}
     who.onclick = () => location.pathname === `/${user.username}/` ? closeView() : location.assign(`/${user.username}/`);
     cap.onclick = () => cap.classList.toggle('open');
     info.append(who, cap);
-    const sub = song?.title ? `♫ ${song.artist ? `${song.artist} • ` : ''}${song.title}` : m.location?.name;
-    if (sub) {
-      const line = el('div', 'sub', sub);
-      if (song?.title) line.onclick = () => openAudio(song);
+    if (song) {
+      const line = el('button', 'sng');
+      line.innerHTML = svg(NOTE);
+      line.append(el('span', '', [song.artist, song.title || 'Original audio'].filter(Boolean).join(' · ')));
+      line.onclick = () => openAudio(song);
       info.append(line);
-    }
+    } else if (m.location?.name) info.append(el('div', 'sub', m.location.name));
     page.style.setProperty('--h', `${50 * (all[0].original_height / all[0].original_width || 1.25)}vw`);
     page.song?.pause();
     page.song = null;
@@ -938,6 +980,7 @@ svg{width:28px;height:28px;display:block}
     const bound = svg.closest('article,main,[role="dialog"]');
     let host = svg.closest('[role="button"]') || svg.parentElement;
     if (!bound || !host || host === bound) return;
+    for (let n = svg.parentElement; n && n !== bound; n = n.parentElement) if (n.querySelector(':scope > .ftl-dl')) return;
     for (let i = 0; i < 6 && host.parentElement !== bound && !host.parentElement.querySelector(OTHER) && host.parentElement.querySelectorAll('svg').length < 3; i++) host = host.parentElement;
     if (host.querySelector(':scope > .ftl-dl') || host.parentElement.querySelector(':scope > .ftl-reel')) return;
     host.style.display = 'flex';
