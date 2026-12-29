@@ -106,7 +106,7 @@ small{font-size:12.5px;color:#64748b}
 .k{position:absolute;top:6px;right:6px;z-index:1;width:22px;height:22px;border-radius:50%;border:2px solid #fff;background:rgba(15,23,42,.3);color:#fff;font-size:13px;font-weight:700;line-height:18px;text-align:center}
 .on .k{background:#6366f1}
 .l{position:absolute;left:6px;bottom:6px;z-index:1;padding:3px 7px;border-radius:99px;background:rgba(15,23,42,.72);color:#fff;font-size:10.5px;font-weight:700}
-.l.v{background:#e11d48}
+.v{position:absolute;left:6px;top:6px;z-index:1;display:flex;align-items:center;justify-content:center;width:22px;height:22px;border-radius:50%;background:rgba(15,23,42,.72)}
 .go{flex:none;margin:12px 18px 18px;height:48px;border-radius:16px;background:linear-gradient(135deg,#6366f1,#8b5cf6);color:#fff;font-size:15px;font-weight:700}
 .go:disabled{background:#e2e8f0;color:#94a3b8}`;
   const pick = m => {
@@ -136,7 +136,9 @@ small{font-size:12.5px;color:#64748b}
     const tiles = all.map((n, i) => {
       const t = el('div', 't'), img = el('img'), vid = isVid(n);
       img.src = smallOf(n);
-      t.append(img, el('span', 'k'), el('span', vid ? 'l v' : 'l', `${vid ? 'Video' : 'Photo'} ${i + 1}`));
+      const tag = el('span', vid ? 'v' : 'l', vid ? '' : `Photo ${i + 1}`);
+      if (vid) tag.innerHTML = '<svg viewBox="0 0 24 24" width="13" height="13" fill="#fff"><rect x="2" y="6" width="13" height="12" rx="3"/><path d="m16 10.5 6-3.5v10l-6-3.5z"/></svg>';
+      t.append(img, el('span', 'k'), tag);
       t.onclick = () => { sel.has(i) ? sel.delete(i) : sel.add(i); draw(); };
       return t;
     });
@@ -196,30 +198,49 @@ small{font-size:12.5px;color:#64748b}
   }, true);
 
   if (window.__ftlPage) {
-    const ready = () => window.ftlSave?.postMessage('{"ready":1}');
-    let timer;
-    const wait = (code, reload) => {
+    let timer, cover, run = 0;
+    const uncover = () => { cover?.remove(); cover = null; };
+    const srcOf = e => e?.currentSrc || e?.src || e?.poster || '';
+    const big = root => [...root.querySelectorAll('img,video')].filter(e => e.offsetWidth > 200);
+    const wait = (code, old, reload) => {
+      const id = ++run;
       clearInterval(timer);
       let n = 0;
       timer = setInterval(() => {
-        const article = document.querySelector(`article a[href*="/${code}/"]`)?.closest('article');
-        const img = article && [...article.querySelectorAll('img')].find(i => i.offsetWidth > 200);
-        const done = article && (!img || img.complete);
+        const a = [...document.querySelectorAll(`article a[href*="/${code}/"]`)].map(x => x.closest('article')).find(x => x.offsetWidth);
+        const m = a && big(a)[0];
+        const stale = !m || old.has(srcOf(m));
+        const done = !stale && (m.tagName === 'VIDEO' || m.complete);
         if (!done && ++n < 80) return;
         clearInterval(timer);
-        if (!done && reload) location.reload();
-        else ready();
+        if (!done && reload && stale) return location.reload();
+        (m?.decode?.() || Promise.resolve()).catch(() => {}).then(() => {
+          if (id !== run) return;
+          uncover();
+          requestAnimationFrame(() => requestAnimationFrame(() => id === run && window.ftlSave?.postMessage('{"ready":1}')));
+        });
       }, 50);
+    };
+    window.__ftlHide = () => {
+      run++;
+      clearInterval(timer);
+      close();
+      document.querySelectorAll('video').forEach(v => v.pause());
+      uncover();
+      cover = el('div');
+      cover.style.cssText = `position:fixed;inset:0;z-index:2147483647;background:${matchMedia('(prefers-color-scheme:dark)').matches ? '#000' : '#fff'}`;
+      document.documentElement.appendChild(cover);
     };
     window.__ftlGo = path => {
       const code = codeOf(path);
-      if (location.pathname === path) return wait(code, false);
-      document.querySelectorAll('video').forEach(v => v.pause());
+      if (location.pathname === path) return wait(code, new Set(), false);
+      const old = new Set(big(document).map(srcOf).filter(Boolean));
+      scrollTo(0, 0);
       history.pushState(null, '', path);
       dispatchEvent(new PopStateEvent('popstate'));
-      wait(code, true);
+      wait(code, old, true);
     };
-    wait(codeOf(location.pathname), false);
+    wait(codeOf(location.pathname), new Set(), false);
   }
 
   const ICON = '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2.5V16M6.5 10.5 12 16l5.5-5.5M2.5 16v2.5a3 3 0 0 0 3 3h13a3 3 0 0 0 3-3V16"/></svg>';

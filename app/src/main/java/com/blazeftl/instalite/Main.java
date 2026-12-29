@@ -32,7 +32,7 @@ public class Main extends Activity {
   private long lastTap;
   private boolean pending, shown;
   private int base;
-  private final Runnable reveal = this::reveal, show = this::show;
+  private final Runnable reveal = this::reveal, show = this::show, rest = this::rest;
 
   @Override protected void onCreate(Bundle b) {
     super.onCreate(b);
@@ -186,6 +186,7 @@ public class Main extends Activity {
       root.addView(post, 0);
       post.loadUrl(url);
     } else {
+      root.removeCallbacks(rest);
       post.onResume();
       post.evaluateJavascript("window.__ftlGo?window.__ftlGo(" + JSONObject.quote(u.getPath()) + "):location.assign("
           + JSONObject.quote(url) + ")", null);
@@ -218,10 +219,14 @@ public class Main extends Activity {
     pending = shown = false;
     spin.setVisibility(View.GONE);
     if (post != null) {
-      post.evaluateJavascript("document.querySelectorAll('video').forEach(v=>v.pause())", null);
-      post.onPause();
+      post.evaluateJavascript("window.__ftlHide?window.__ftlHide():document.querySelectorAll('video').forEach(v=>v.pause())", null);
+      root.postDelayed(rest, 500);
     }
     if (web != null) web.bringToFront();
+  }
+
+  private void rest() {
+    if (post != null && !shown && !pending) post.onPause();
   }
 
   private void save(JSONObject o) throws Exception {
