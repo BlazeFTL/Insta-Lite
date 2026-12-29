@@ -63,18 +63,39 @@
   const codeOf = h => h?.match(/\/(?:p|reels?|tv)\/(?!audio\/)([\w-]{5,})/)?.[1];
   const toId = c => [...(c.length > 28 ? c.slice(0, -28) : c)].reduce((n, ch) => n * 64n + BigInt(ABC.indexOf(ch)), 0n).toString();
   const toCode = id => { let n = BigInt(id), s = ''; while (n) { s = ABC[Number(n % 64n)] + s; n /= 64n; } return s; };
-  const api = async (url, body) => {
+  const api = async (url, body, extra) => {
     const r = await fetch(url, { method: body === undefined ? 'GET' : 'POST', body, credentials: 'include', headers: {
       'X-IG-App-ID': '936619743392459',
       'X-Requested-With': 'XMLHttpRequest',
-      'X-CSRFToken': document.cookie.match(/csrftoken=([^;]+)/)?.[1] || ''
+      'X-CSRFToken': document.cookie.match(/csrftoken=([^;]+)/)?.[1] || '',
+      ...extra
     } });
     if (!r.ok) throw Error(`HTTP ${r.status}`);
-    return r.json();
+    const t = (await r.text()).replace(/^for \(;;\);/, '');
+    return parse(t.replace(/"(pk|id|comment_id)":\s*(\d{16,})/g, '"$1":"$2"'));
+  };
+  const token = key => {
+    try { const t = window.require(key).token; if (t) return t; } catch {}
+    for (const x of document.scripts) {
+      const m = x.textContent.match(new RegExp(`"${key}",\\[\\],\\{"token":"([^"]+)"`));
+      if (m) return m[1];
+    }
+    return '';
+  };
+  const gql = async (name, id, variables) => {
+    try { id = window.require(`${name}_instagramRelayOperation`); } catch {}
+    const dtsg = token('DTSGInitialData'), lsd = token('LSD');
+    const j = await api('/api/graphql', new URLSearchParams({
+      fb_dtsg: dtsg, jazoest: '2' + [...dtsg].reduce((n, c) => n + c.charCodeAt(0), 0), lsd,
+      fb_api_caller_class: 'RelayModern', fb_api_req_friendly_name: name, server_timestamps: true,
+      variables: JSON.stringify(variables), doc_id: id
+    }), { 'X-FB-Friendly-Name': name, 'X-FB-LSD': lsd });
+    if (j.errors || j.error || !j.data) throw Error(j.errors?.[0]?.message || j.errorSummary || 'Request rejected');
+    return j.data;
   };
   const get = async code => {
     let m = media.get(code);
-    if (m && usable(m) && m.user && 'caption' in m) return m;
+    if (m && usable(m) && m.user && 'caption' in m && 'has_liked' in m) return m;
     m = (await api(`/api/v1/media/${toId(code)}/info/`)).items[0];
     media.set(code, m);
     return m;
@@ -206,7 +227,7 @@ small{font-size:12.5px;color:#64748b}
     if (!a || a.closest('article') || !codeOf(a.getAttribute('href'))) return;
     e.preventDefault();
     e.stopPropagation();
-    openView(a);
+    openView(codeOf(a.getAttribute('href')));
   }, true);
 
   if (window.__ftlNext) {
@@ -267,10 +288,10 @@ small{font-size:12.5px;color:#64748b}
 button{background:none;border:0;color:inherit;font:inherit}
 svg{width:28px;height:28px;display:block}
 .top{position:absolute;left:0;right:0;top:0;height:52px;display:flex;align-items:center;gap:16px;padding:0 12px;font-size:19px;font-weight:700;text-shadow:0 1px 3px #000}
-.s,.m{height:100%;overscroll-behavior:contain;scrollbar-width:none}
-.s{overflow-y:auto;scroll-snap-type:y mandatory}
+.s,.m{height:100%;scrollbar-width:none}
+.s{overflow-y:auto;scroll-snap-type:y mandatory;overscroll-behavior:contain}
 .p{position:relative;height:100%;overflow:hidden;scroll-snap-align:start;scroll-snap-stop:always}
-.m{display:flex;overflow-x:auto;scroll-snap-type:x mandatory}
+.m{display:flex;overflow-x:auto;overflow-y:hidden;overscroll-behavior-x:contain;scroll-snap-type:x mandatory}
 .m>*,.th{flex:0 0 100%;width:100%;height:100%;object-fit:contain;scroll-snap-align:start;scroll-snap-stop:always}
 .n{position:absolute;right:10px;top:60px;padding:5px 10px;border-radius:99px;background:#0008}
 .a{position:absolute;right:8px;bottom:20px;display:flex;flex-direction:column;gap:18px;filter:drop-shadow(0 1px 3px #000a)}
@@ -284,42 +305,199 @@ svg{width:28px;height:28px;display:block}
 .sub{margin-top:6px;font-size:12px}
 .bar{position:absolute;left:0;bottom:0;height:3px;width:0;background:#fff}
 .sh{position:absolute;left:0;right:0;bottom:0;height:68%;display:flex;flex-direction:column;background:#262629;border-radius:20px 20px 0 0}
-.l{flex:1;overflow:auto;padding:16px;overscroll-behavior:contain}
-.l p{margin-bottom:16px;white-space:pre-wrap}
-.f{display:flex;gap:10px;padding:10px}
-.f input{flex:1;min-width:0;background:#3a3a3e;border:0;border-radius:99px;padding:10px 14px;color:#fff;font-size:14px}`;
+.grip{flex:none;height:28px;display:flex;align-items:center;justify-content:center;touch-action:none}
+.grip::after{content:"";width:42px;height:4px;border-radius:4px;background:#57585c}
+.l{flex:1;overflow:auto;padding:6px 12px;overscroll-behavior:contain}
+.th0{margin-bottom:20px}
+.cm{display:flex;gap:12px}
+.cm>img{width:33px;height:33px;border-radius:50%;object-fit:cover}
+.kids{margin-left:45px}
+.kids .cm{margin-top:14px}
+.tx{flex:1;min-width:0;line-height:1.4}
+.ago{color:#a8a8a8;margin-left:6px;font-size:13px}
+.txt{white-space:pre-wrap;overflow-wrap:anywhere}
+.at{color:#b9c2cf}
+.ver{display:inline-block;width:13px;height:13px;margin-left:4px;vertical-align:-2px}
+.gif{display:block;height:110px;border-radius:12px;margin-top:4px}
+.rep{display:block;margin-top:5px;color:#a8a8a8;font-size:12.5px;font-weight:600}
+.more{display:flex;align-items:center;gap:12px;margin-top:14px;color:#8e8e8e;font-size:12px;font-weight:600}
+.more::before{content:"";width:32px;height:1px;background:#66676b}
+.lk{display:flex;flex-direction:column;align-items:center;align-self:flex-start;gap:3px;min-width:28px;padding-top:8px;color:#a8a8a8;font-size:12px}
+.lk svg{width:17px;height:17px}
+.ft{background:#343538}
+.emo{display:flex;justify-content:space-between;padding:10px 12px}
+.emo button{font-size:25px}
+.f{display:flex;align-items:center;gap:10px;padding:4px 12px 10px}
+.f img{width:32px;height:32px;border-radius:50%;background:#555}
+.f input{flex:1;min-width:0;background:none;border:0;outline:0;padding:8px 0;color:#fff;font-size:14px}
+.f button{color:#6b8cff;font-weight:700}
+.cmt .top,.cmt .a,.cmt .i,.cmt .bar{display:none}
+.cmt .s{overflow:hidden}
+.cmt .m{height:calc(36% - 16px);margin-top:8px}
+.cmt .n{top:16px}
+[hidden]{display:none!important}
+.pop{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;pointer-events:none}
+.pop svg{width:110px;height:110px;fill:#ff3040;color:#ff3040}`;
   const short = n => n > 0 ? new Intl.NumberFormat('en', { notation: 'compact' }).format(n) : '';
   const shot = n => {
     const r = n.original_height / n.original_width, l = n.ftlFull || n.image_versions2?.candidates || [];
     return l.filter(c => c.width >= 1000 && !(Math.abs(c.height / c.width - r) > 0.02)).sort((a, b) => a.width - b.width)[0]?.url || best(l)?.url || '';
   };
-  const closeView = () => { view?.host.remove(); view = null; };
+  const closeView = () => {
+    if (!view) return;
+    if (view.route === undefined) scrollTo(0, view.y);
+    view.host.remove();
+    view = null;
+  };
+  const closeComments = () => {
+    view.sheet?.remove();
+    view.root.querySelector('.v').classList.remove('cmt');
+    view.sheet = null;
+  };
+  const ago = t => {
+    const s = Date.now() / 1000 - t;
+    const [d, u] = [[604800, 'w'], [86400, 'd'], [3600, 'h'], [60, 'm']].find(x => s >= x[0]) || [1, 's'];
+    return `${Math.max(0, Math.floor(s / d))}${u}`;
+  };
+  let myPic;
+  const mine = () => myPic ||= api(`/api/v1/users/${document.cookie.match(/ds_user_id=(\d+)/)?.[1]}/info/`).then(j => j.user.profile_pic_url).catch(() => '');
+  const profile = name => location.assign(`/${name}/`);
 
   const comments = async pk => {
     if (view.sheet) return;
-    const box = el('div', 'sh'), list = el('div', 'l', 'Loading…'), form = el('form', 'f'), input = el('input'), ok = el('button', '', 'Post');
+    const box = el('div', 'sh'), grip = el('div', 'grip'), list = el('div', 'l', 'Loading…'), foot = el('div', 'ft'), emo = el('div', 'emo');
+    const form = el('form', 'f'), me = el('img'), input = el('input'), send = el('button', '', 'Post');
+    let reply;
     input.placeholder = 'Add a comment…';
-    form.append(input, ok);
-    box.append(list, form);
-    view.root.querySelector('.v').append(box);
+    send.hidden = true;
+    input.oninput = () => { send.hidden = !input.value.trim(); };
+    for (const c of ['❤️', '🙌', '🔥', '👏', '😢', '😍', '😮', '😂']) {
+      const b = el('button', '', c);
+      b.type = 'button';
+      b.onclick = () => { input.value += c; input.oninput(); };
+      emo.append(b);
+    }
+    mine().then(u => { me.src = u; });
+    form.append(me, input, send);
+    foot.append(emo, form);
+    box.append(grip, list, foot);
+    let y;
+    grip.ontouchstart = e => { y = e.touches[0].clientY; };
+    grip.ontouchmove = e => { box.style.transform = `translateY(${Math.max(0, e.touches[0].clientY - y)}px)`; };
+    grip.ontouchend = e => { if (e.changedTouches[0].clientY - y > 80) closeComments(); else box.style.transform = ''; };
+    const wrap = view.root.querySelector('.v');
+    wrap.append(box);
+    wrap.classList.add('cmt');
     view.sheet = box;
-    const row = (name, text) => { const p = el('p'); p.append(el('b', '', `${name} `), text); return p; };
+
+    const row = (c, top) => {
+      const r = el('div', 'cm'), pic = el('img'), body = el('div', 'tx'), head = el('div'), name = el('b', '', c.user?.username || '');
+      const rep = el('button', 'rep', 'Reply'), like = el('button', 'lk'), n = el('span');
+      let on = !!c.has_liked_comment, total = c.comment_like_count || 0;
+      pic.src = c.user?.profile_pic_url || '';
+      pic.onclick = name.onclick = () => profile(c.user.username);
+      head.append(name);
+      if (c.user?.is_verified) head.insertAdjacentHTML('beforeend', '<svg class="ver" viewBox="0 0 24 24"><circle cx="12" cy="12" r="12" fill="#4a5df9"/><path d="m6.5 12.5 3.5 3.5 7.5-7.5" fill="none" stroke="#fff" stroke-width="3"/></svg>');
+      head.append(el('span', 'ago', ago(c.created_at)));
+      const text = el('div', 'txt');
+      text.append(...(c.text || '').split(/(@[\w.]+)/).map((s, i) => {
+        if (!(i % 2)) return s;
+        const a = el('span', 'at', s);
+        a.onclick = () => profile(s.slice(1).replace(/\.+$/, ''));
+        return a;
+      }));
+      body.append(head, text);
+      const gif = c.giphy_media_info?.first_party_cdn_proxied_images?.fixed_height?.url || c.giphy_media_info?.images?.fixed_height?.url;
+      if (gif) {
+        const g = el('img', 'gif');
+        g.src = gif;
+        body.append(g);
+      }
+      body.append(rep);
+      rep.onclick = () => {
+        reply = { name: c.user.username, thread: top || r.parentElement };
+        reply.id = String(reply.thread.pk);
+        input.value = `@${reply.name} `;
+        input.oninput();
+        input.focus();
+      };
+      const paint = () => { like.classList.toggle('liked', on); n.textContent = short(total); };
+      const flip = () => { on = !on; total += on ? 1 : -1; paint(); };
+      like.innerHTML = svg(HEART);
+      like.append(n);
+      like.onclick = async () => {
+        flip();
+        try {
+          await gql(on ? 'usePolarisCommentLikeMutation' : 'usePolarisCommentUnlikeMutation',
+            on ? '25746541371686622' : '26466515576331833', { input: { comment_id: String(c.pk) } });
+        } catch (x) { flip(); alert(`Like failed: ${x.message}`); }
+      };
+      paint();
+      r.append(pic, body, like);
+      return r;
+    };
+    const thread = c => {
+      const t = el('div', 'th0'), kids = el('div', 'kids'), more = el('button', 'more'), seen = new Set();
+      let cursor = '', done = false;
+      t.pk = c.pk;
+      const add = l => (l || []).forEach(k => {
+        if (seen.has(String(k.pk))) return;
+        seen.add(String(k.pk));
+        kids.append(row(k, t));
+      });
+      const label = () => {
+        const left = (c.child_comment_count || 0) - seen.size;
+        more.hidden = done || left <= 0;
+        more.textContent = `View ${left} more ${left > 1 ? 'replies' : 'reply'}`;
+      };
+      more.onclick = async () => {
+        try {
+          const j = await api(`/api/v1/media/${pk}/comments/${c.pk}/child_comments/${cursor}`);
+          add(j.child_comments);
+          cursor = j.next_min_child_cursor ? `?min_id=${encodeURIComponent(j.next_min_child_cursor)}` : j.next_max_child_cursor ? `?max_id=${encodeURIComponent(j.next_max_child_cursor)}` : '';
+          done = !cursor;
+          label();
+        } catch (x) { more.textContent = x.message; }
+      };
+      t.kids = kids;
+      t.append(row(c, t), kids, more);
+      add(c.preview_child_comments);
+      label();
+      return t;
+    };
+    const load = async (cursor = '') => {
+      try {
+        const j = await api(`/api/v1/media/${pk}/comments/?can_support_threading=true&permalink_enabled=false${cursor}`);
+        if (!cursor) list.replaceChildren();
+        list.append(...(j.comments || []).map(thread));
+        const next = j.next_min_id ? `&min_id=${encodeURIComponent(j.next_min_id)}` : j.next_max_id ? `&max_id=${encodeURIComponent(j.next_max_id)}` : '';
+        if (next) {
+          const b = el('button', 'more', 'Load more comments');
+          b.onclick = () => { b.remove(); load(next); };
+          list.append(b);
+        }
+      } catch (x) { list.textContent = x.message; }
+    };
     form.onsubmit = async e => {
       e.preventDefault();
       const text = input.value.trim();
-      if (!text) return;
-      ok.disabled = true;
+      if (!text || send.disabled) return;
+      const to = reply && text.startsWith(`@${reply.name}`) ? reply : null;
+      send.disabled = true;
       try {
-        await api(`/api/v1/web/comments/${pk}/add/`, new URLSearchParams({ comment_text: text }));
-        list.prepend(row('You', text));
+        const d = await gql('usePolarisCommentCreateMutation', '39617891021192323',
+          { data: { comment_text: text, media_id: pk, replied_to_comment_fbid: to?.id }, root_connections: [] });
+        const made = d.xig_comment_create?.comment;
+        if (!made) throw Error('Request rejected');
+        const c = { pk: made.pk || made.id, text, created_at: Date.now() / 1000, user: { username: made.user?.username || 'You', profile_pic_url: me.src } };
+        if (to) to.thread.kids.append(row(c, to.thread)); else list.prepend(thread(c));
         input.value = '';
+        input.oninput();
+        reply = null;
       } catch (x) { alert(`Comment failed: ${x.message}`); }
-      ok.disabled = false;
+      send.disabled = false;
     };
-    try {
-      const j = await api(`/api/v1/media/${pk}/comments/?can_support_threading=true&permalink_enabled=false`);
-      list.replaceChildren(...(j.comments || []).map(c => row(c.user.username, c.text || '')));
-    } catch (x) { list.textContent = x.message; }
+    load();
   };
 
   const fill = async (page, code, thumb, play) => {
@@ -329,13 +507,12 @@ svg{width:28px;height:28px;display:block}
     let m;
     try { m = await get(code); } catch (x) { delete page.dataset.on; page.append(el('div', 'n', x.message)); return; }
     if (page.dataset.on !== token) return;
-    const all = nodes(m), user = m.user || m.owner || {}, pk = m.pk || toId(code);
+    const all = nodes(m), user = m.user || m.owner || {}, pk = toId(code);
     const track = el('div', 'm'), bar = el('div', 'bar'), count = el('div', 'n', `1/${all.length}`);
     for (const n of all) {
       const node = el(isVid(n) ? 'video' : 'img');
       if (isVid(n)) {
         Object.assign(node, { src: urlOf(n), poster: shot(n), loop: true, playsInline: true, preload: 'metadata' });
-        node.onclick = () => node.paused ? node.play() : node.pause();
         node.ontimeupdate = () => { bar.style.width = `${node.currentTime / node.duration * 100}%`; };
       } else node.src = shot(n);
       track.append(node);
@@ -353,13 +530,31 @@ svg{width:28px;height:28px;display:block}
       const on = !m.has_liked;
       const flip = v => { m.has_liked = v; m.like_count += v ? 1 : -1; b.classList.toggle('liked', v); t.textContent = short(m.like_count); };
       flip(on);
-      try { await api(`/api/v1/web/likes/${pk}/${on ? 'like' : 'unlike'}/`, ''); } catch { flip(!on); }
+      try {
+        if (on) await gql('PolarisAPILikePostMutation', '28051398997871885', { input: { media_id: pk } });
+        else await gql('usePolarisLikeMediaXIGUnlikeMutation', '29985658267787028',
+          { input: { media_id: pk, tracking_token: m.organic_tracking_token }, include_hidden_likes_string_variant: false });
+      } catch (x) { flip(!on); alert(`Like failed: ${x.message}`); }
     });
     like.classList.toggle('liked', !!m.has_liked);
     actions.append(like,
       act(CHAT, short(m.comment_count), () => comments(pk)),
       act(SHARE, '', () => window.ftlSave?.postMessage(JSON.stringify({ share: `https://www.instagram.com/p/${code}/` }))),
       act(SAVE, '', () => download(m)));
+    let last = 0, timer;
+    track.onclick = e => {
+      const now = Date.now(), v = e.target;
+      clearTimeout(timer);
+      if (view.sheet) return closeComments();
+      if (now - last < 300) {
+        const pop = el('div', 'pop');
+        pop.innerHTML = svg(HEART);
+        page.append(pop);
+        pop.animate([{ opacity: 0, scale: 0.5 }, { opacity: 1, scale: 1.2 }, { opacity: 0, scale: 1 }], 700).onfinish = () => pop.remove();
+        if (!m.has_liked) like.click();
+      } else if (v.tagName === 'VIDEO') timer = setTimeout(() => v.paused ? v.play() : v.pause(), 300);
+      last = now;
+    };
     const info = el('div', 'i'), who = el('div', 'u'), pic = el('img'), cap = el('div', 'c', m.caption?.text || '');
     pic.src = user.profile_pic_url || '';
     who.append(pic, el('span', '', `${user.username || ''}${user.is_verified ? ' ✓' : ''}`));
@@ -372,39 +567,137 @@ svg{width:28px;height:28px;display:block}
     play();
   };
 
-  const openView = a => {
+  const openView = (code, route) => {
     closeView();
-    const links = [...document.querySelectorAll('main a[href]')].filter(x => !x.closest('article') && codeOf(x.getAttribute('href')));
+    document.querySelectorAll('video').forEach(v => v.pause());
     const host = el('div'), root = host.attachShadow({ mode: 'open' }), box = el('div', 'v'), scroller = el('div', 's');
     const top = el('div', 'top'), back = el('button');
     back.innerHTML = svg(BACK);
-    back.onclick = closeView;
+    back.onclick = () => {
+      if (route === undefined) closeView();
+      else if (history.length > 1) history.back();
+      else location.assign('/');
+    };
     top.append(back, 'Posts');
-    const pages = links.map(() => el('div', 'p'));
-    scroller.append(...pages);
+    const items = [], pages = [];
+    const add = (list, front) => {
+      const fresh = list.filter(i => i.code && !items.some(x => x.code === i.code));
+      const els = fresh.map(() => el('div', 'p'));
+      items[front ? 'unshift' : 'push'](...fresh);
+      pages[front ? 'unshift' : 'push'](...els);
+      scroller[front ? 'prepend' : 'append'](...els);
+      return fresh.length;
+    };
+    const grid = () => [...document.querySelectorAll('main a[href]')].filter(x => !x.closest('article'))
+      .map(x => ({ code: codeOf(x.getAttribute('href')), thumb: x.querySelector('img')?.src }));
+    const owner = route === undefined ? location.pathname.match(/^\/(?!(?:explore|reels|direct)\/)([\w.]+)\/?$/)?.[1] : route;
+    if (route === undefined) add(grid());
+    if (!items.some(i => i.code === code)) add([{ code }], true);
     box.append(scroller, top);
     root.append(el('style', '', VIEW_CSS), box);
     document.documentElement.append(host);
-    view = { host, root, sheet: null };
-    let cur;
+    view = { host, root, sheet: null, y: scrollY, route: route === undefined ? undefined : route };
+    let cur, uid, cursor = '', busy = false, done = false;
+    const alive = () => view?.host === host;
     const play = () => pages.forEach((p, i) => p.querySelectorAll('video').forEach(v => {
       const t = v.parentElement;
       if (i === cur && Math.round(t.scrollLeft / t.clientWidth) === [...t.children].indexOf(v)) v.play().catch(() => {});
       else v.pause();
     }));
+    const feed = async max => {
+      const j = await api(`/api/v1/feed/user/${uid}/?count=12${max ? `&max_id=${max}` : ''}`);
+      const list = (j.items || []).map(m => {
+        media.set(m.code, m);
+        return { code: m.code, thumb: smallOf(nodes(m)[0]) };
+      });
+      return { list, next: j.more_available ? j.next_max_id : null };
+    };
+    const userId = async name => {
+      try { return (await api(`/api/v1/users/web_profile_info/?username=${name}`)).data.user.id; }
+      catch { const u = (await get(code)).user; return u.pk || u.id; }
+    };
+    const more = async () => {
+      if (busy || done) return;
+      busy = true;
+      try {
+        let n;
+        if (owner !== undefined) {
+          if (!uid) {
+            uid = await userId(owner);
+            cursor = `${toId(items[items.length - 1].code)}_${uid}`;
+          }
+          const r = await feed(cursor);
+          if (!alive()) return;
+          cursor = r.next;
+          done = !cursor;
+          n = add(r.list);
+        } else {
+          scrollTo(0, document.documentElement.scrollHeight);
+          await new Promise(f => setTimeout(f, 1500));
+          if (!alive()) return;
+          n = add(grid());
+        }
+        if (n) show(cur);
+      } catch { done = true; }
+      finally { busy = false; }
+    };
     const show = i => {
       cur = i;
       pages.forEach((p, j) => {
-        if (Math.abs(j - i) <= 1) fill(p, codeOf(links[j].getAttribute('href')), links[j].querySelector('img')?.src, play);
+        if (Math.abs(j - i) <= 1) fill(p, items[j].code, items[j].thumb, play);
         else if (Math.abs(j - i) > 2 && p.dataset.on) { delete p.dataset.on; p.replaceChildren(); }
       });
       play();
+      if (i >= items.length - 3) more();
+    };
+    const around = async () => {
+      busy = true;
+      try {
+        const u = (await get(code)).user;
+        uid = route ? await userId(route) : u.pk || u.id;
+        const all = [];
+        let next = '';
+        for (let i = 0; i < 3 && next !== null && alive(); i++) {
+          const r = await feed(next);
+          all.push(...r.list);
+          next = r.next;
+          const k = all.findIndex(x => x.code === code);
+          if (k < 0) continue;
+          if (!alive()) return;
+          const before = add(all.slice(0, k), true);
+          add(all.slice(k + 1));
+          cursor = next;
+          done = !next;
+          cur += before;
+          scroller.scrollTop = cur * scroller.clientHeight;
+          busy = false;
+          show(cur);
+          return;
+        }
+        cursor = `${toId(code)}_${uid}`;
+      } catch { done = true; }
+      finally { busy = false; }
+      if (alive()) more();
     };
     scroller.onscroll = () => { const i = Math.round(scroller.scrollTop / scroller.clientHeight); if (i !== cur && pages[i]) show(i); };
-    const at = Math.max(0, links.indexOf(a));
+    const at = items.findIndex(i => i.code === code);
     scroller.scrollTop = at * scroller.clientHeight;
+    if (route !== undefined) busy = true;
     show(at);
+    if (route !== undefined) around();
   };
+
+  let path;
+  const route = () => {
+    if (!document.body || location.pathname === path) return;
+    path = location.pathname;
+    const r = path.match(/^\/(?:([\w.]+)\/)?(?:p|reel|tv)\/([\w-]{5,})\/?$/);
+    if (view?.route !== undefined) closeView();
+    if (r && !view && document.cookie.includes('ds_user_id=')) openView(r[2], r[1] || '');
+  };
+  addEventListener('popstate', () => setTimeout(route));
+  addEventListener('DOMContentLoaded', route);
+  addEventListener('play', e => { if (view) e.target.pause?.(); }, true);
 
   const ICON = '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2.5V16M6.5 10.5 12 16l5.5-5.5M2.5 16v2.5a3 3 0 0 0 3 3h13a3 3 0 0 0 3-3V16"/></svg>';
   const OTHER = 'svg[aria-label="Like"],svg[aria-label="Unlike"],svg[aria-label="Comment"],svg[aria-label="Share"],svg[aria-label="Repost"]';
@@ -452,7 +745,9 @@ svg{width:28px;height:28px;display:block}
   window.__ftlSheet = () => {
     if (sheet) { close(); return -1; }
     if (view) {
-      if (view.sheet) { view.sheet.remove(); view.sheet = null; } else closeView();
+      if (view.sheet) closeComments();
+      else if (view.route !== undefined) return 0;
+      else closeView();
       return -1;
     }
     for (let e = document.elementFromPoint(innerWidth / 2, innerHeight - 5); e && e !== document.body; e = e.parentElement) {
@@ -486,6 +781,7 @@ article div[style*="min(470px"]:not(div[style*="min(470px"] *){zoom:${z}!importa
   new MutationObserver(() => {
     pending ||= requestAnimationFrame(() => {
       pending = 0;
+      route();
       tall();
       document.querySelectorAll('svg[aria-label="Like"][height="24"],svg[aria-label="Unlike"][height="24"]').forEach(mountReel);
       document.querySelectorAll('svg[aria-label="Save"],svg[aria-label="Remove"]').forEach(mount);
