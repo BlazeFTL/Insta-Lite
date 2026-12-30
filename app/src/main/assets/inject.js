@@ -1,7 +1,7 @@
 (() => {
   if (window.__ftl) return;
   window.__ftl = 1;
-  const parse = JSON.parse, KEY = 'xdt_api__v1__feed__timeline__connection';
+  const parse = JSON.parse, KEY = 'xdt_api__v1__feed__timeline__connection', CLIPS = 'xdt_api__v1__clips__home__connection', ADS = 'xdt_injected_reels_units';
   const media = new Map();
   const isAd = n => n && (n.ad || n.media?.injected || n.media?.ad_id);
   const clean = o => {
@@ -9,6 +9,15 @@
     for (const k in o) {
       const v = o[k];
       if (k.startsWith(KEY) && v?.edges) v.edges = v.edges.filter(e => !isAd(e?.node));
+      else if (k.startsWith(CLIPS) && v?.edges) {
+        v.edges = v.edges.filter(e => !isAd(e?.node));
+        if (view?.reels) {
+          v.edges.forEach(e => e.node?.media && (e.node.media.ftlApi = 1));
+          collect(v);
+          v.edges = v.edges.slice(0, 1);
+          if (v.page_info) v.page_info.has_next_page = false;
+        }
+      } else if (k === ADS && v?.ad_media_items) v.ad_media_items = [];
       else clean(v);
     }
   };
@@ -46,7 +55,7 @@
   JSON.parse = function (t, r) {
     const o = parse.call(this, t, r);
     if (typeof t === 'string') {
-      if (t.includes(KEY)) clean(o);
+      if (t.includes(KEY) || t.includes(CLIPS) || t.includes(ADS)) clean(o);
       if (t.includes('"image_versions2"')) {
         collect(o);
         if (GRID.test(t)) thin(o);
@@ -232,6 +241,7 @@ small{font-size:12.5px;color:#64748b}
       if (code) openView(code, post ? post[1] || '' : undefined);
       return;
     }
+    if (!off() && !view?.reels && e.target.closest?.('a[href="/reels/"]') && document.cookie.includes('ds_user_id=')) return openView(undefined, undefined, undefined, true);
     const b = e.target.closest?.('.ftl-dl');
     if (b) {
       e.preventDefault();
@@ -304,6 +314,36 @@ small{font-size:12.5px;color:#64748b}
   const CHAT = 'M20.500 17A9.500 9.500 0 1 0 17 20.500l4 .5Z', SHARE = 'M22 3 9.500 10.500M22 3l-7 18-3.500-10.500L2 7Z';
   const SAVE = 'M12 3v12m-5-5 5 5 5-5M4 20h16', BACK = 'M20 12H4m7-7-7 7 7 7';
   const NOTE = 'M9 18V5l11-2v13M9 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0Zm11-2a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z';
+  const BOOKMARK = 'M19 21l-7-6-7 6V3h14Z', OFF = 'M3 3l18 18M10.5 5.1c7-.8 11.500 6.900 11.500 6.900a17 17 0 0 1-3.2 4.2M6.6 6.6C3.6 8.5 2 12 2 12s3 7 10 7c2 0 3.900-.6 5.4-1.6';
+  const LINK = 'M10 13a5 5 0 0 0 7.500.5l3-3a5 5 0 0 0-7-7l-1.700 1.700M14 11a5 5 0 0 0-7.500-.5l-3 3a5 5 0 0 0 7 7l1.700-1.700';
+  const SOUND = 'M11 5 6 9H2v6h4l5 4ZM15.500 8.500a5 5 0 0 1 0 7M19 5a10 10 0 0 1 0 14', MUTED = 'M11 5 6 9H2v6h4l5 4ZM23 9l-6 6M17 9l6 6';
+  const WAVE = Array.from({ length: 97 }, (_, i) => {
+    const a = i / 96 * 2 * Math.PI, q = 18 + 2 * Math.sin(a * 8);
+    return `${i ? 'L' : 'M'}${(24 + q * Math.cos(a)).toFixed(1)} ${(24 + q * Math.sin(a)).toFixed(1)}`;
+  }).join('');
+  const navBar = () => {
+    let n = document.querySelector('a[href="/reels/"]');
+    while (n && !n.querySelector('a[href="/explore/"]')) n = n.parentElement;
+    return n;
+  };
+  const time = v => { const x = Math.floor(v || 0); return `${Math.floor(x / 60)}:${String(x % 60).padStart(2, '0')}`; };
+  let muted = false, navH = 0;
+  const reelFeed = async (after, code) => {
+    if (document.readyState === 'loading') await new Promise(f => addEventListener('DOMContentLoaded', f, { once: true }));
+    const data = { container_module: 'clips_tab_desktop_page', ...(code ? { chaining_media_id: code, should_refetch_chaining_media: !after } : {}) };
+    const flags = Object.fromEntries(['ReelsRecoDebugOverlay', 'ShortDrama', 'LinksInMedia', 'ProductTagIndicator', 'IsMobileWeb', 'ThreadsStyleComments']
+      .map(n => [`__relay_internal__pv__Polaris${n}${n === 'IsMobileWeb' ? '' : 'Enabled'}relayprovider`, /Short|Links|Product/.test(n)]));
+    const j = after
+      ? await gql('PolarisClipsTabRootPaginationQuery', '29893950476891298', { after, before: null, data, first: 10, last: null, ...flags })
+      : await gql('PolarisClipsHomeRootQuery', '30182785024660507', { data, first: 4, ...flags });
+    const c = j[`${CLIPS}_v2`];
+    const list = c.edges.filter(e => e.node?.media && !isAd(e.node)).map(({ node: { media: m } }) => {
+      m.ftlApi = 1;
+      media.set(m.code, m);
+      return { code: m.code, thumb: smallOf(m) };
+    });
+    return { list, next: c.page_info.has_next_page ? c.page_info.end_cursor : null };
+  };
   const VIEW_CSS = `
 :host{all:initial}
 *{box-sizing:border-box;margin:0;padding:0;font-family:system-ui,Roboto,sans-serif;-webkit-tap-highlight-color:transparent}
@@ -350,7 +390,20 @@ svg{width:28px;height:28px;display:block}
 .ag img{display:block;width:100%;aspect-ratio:9/16;object-fit:cover;background:#111}
 .mn{position:absolute;inset:0;z-index:2;display:flex;align-items:flex-end;background:#0008}
 .mn>div{width:100%;padding:10px 0 14px;background:#262629;border-radius:20px 20px 0 0}
-.mn button{display:block;width:100%;padding:14px 22px;text-align:left;font-size:15px}
+.mn button{display:flex;align-items:center;gap:16px;width:100%;padding:14px 22px;text-align:left;font-size:15px}
+.mn svg{width:22px;height:22px}
+.reels .top,.reels .sk{display:none}
+.reels .s{height:calc(100% - 44px)}
+.cmt.reels .s{height:100%}
+.reels:not(.cmt) .m>.fit,.reels:not(.cmt) .th{object-fit:cover}
+.ctl{position:absolute;left:0;right:0;bottom:0;height:44px;display:flex;align-items:center;gap:12px;padding:0 14px;background:#fff;color:#444;font-size:13px;font-variant-numeric:tabular-nums}
+.ctl input{flex:1;min-width:0;height:44px;accent-color:#0095f6;touch-action:none}
+.ctl svg{width:22px;height:22px}
+.cmt .ctl{display:none}
+.ld{position:absolute;left:calc(50% - 24px);top:calc(50% - 24px);animation:r 1.200s linear infinite;pointer-events:none}
+.ld svg{width:48px;height:48px;stroke:#a5b4fc;stroke-width:4;stroke-dasharray:80 200}
+@keyframes r{to{rotate:360deg}}
+.apb.err{position:absolute;left:0;top:45%}
 .to{position:absolute;left:50%;bottom:90px;z-index:3;transform:translateX(-50%);padding:9px 16px;border-radius:99px;background:#333;white-space:nowrap}
 .sh{position:absolute;left:0;right:0;bottom:0;height:68%;display:flex;flex-direction:column;background:#262629;border-radius:20px 20px 0 0}
 .grip{flex:none;height:28px;display:flex;align-items:center;justify-content:center;touch-action:none}
@@ -412,8 +465,11 @@ svg{width:28px;height:28px;display:block}
     const [d, u] = [[604800, 'w'], [86400, 'd'], [3600, 'h'], [60, 'm']].find(x => s >= x[0]) || [1, 's'];
     return `${Math.max(0, Math.floor(s / d))}${u}`;
   };
-  let myPic;
-  const mine = () => myPic ||= api(`/api/v1/users/${document.cookie.match(/ds_user_id=(\d+)/)?.[1]}/info/`).then(j => j.user.profile_pic_url).catch(() => '');
+  const mine = () => {
+    let u;
+    try { u = window.require('PolarisViewer').data.profile_pic_url; } catch {}
+    return u || navBar()?.querySelector('img')?.src;
+  };
   const profile = name => location.assign(`/${name}/`);
 
   const comments = async pk => {
@@ -430,7 +486,8 @@ svg{width:28px;height:28px;display:block}
       b.onclick = () => { input.value += c; input.oninput(); };
       emo.append(b);
     }
-    mine().then(u => { me.src = u; });
+    const own = mine();
+    if (own) me.src = own;
     form.append(me, input, send);
     foot.append(emo, form);
     box.append(grip, list, foot);
@@ -662,12 +719,14 @@ svg{width:28px;height:28px;display:block}
   const menu = (m, code, pk) => {
     closeMenu();
     const back = el('div', 'mn'), list = el('div');
-    const item = (label, fn) => {
-      const b = el('button', '', label);
+    const item = (icon, label, fn) => {
+      const b = el('button');
+      b.innerHTML = svg(icon);
+      b.append(label);
       b.onclick = () => { closeMenu(); fn(); };
       list.append(b);
     };
-    item(m.has_viewer_saved ? 'Remove from saved' : 'Save post', async () => {
+    item(BOOKMARK, m.has_viewer_saved ? 'Remove from saved' : 'Save post', async () => {
       const on = !m.has_viewer_saved;
       try {
         await gql(on ? 'PolarisAPISavePostMutation' : 'usePolarisSaveMediaUnsaveMutation',
@@ -676,14 +735,16 @@ svg{width:28px;height:28px;display:block}
         toast(on ? 'Saved' : 'Removed');
       } catch (x) { alert(`Save failed: ${x.message}`); }
     });
-    item('Copy link', () => navigator.clipboard.writeText(`https://www.instagram.com/p/${code}/`).then(() => toast('Link copied')));
+    item(LINK, 'Copy link', () => navigator.clipboard.writeText(`https://www.instagram.com/p/${code}/`).then(() => toast('Link copied')));
     const a = audio(m);
-    if (a) item('Go to audio', () => openAudio(a));
-    item('Turn off this viewer', () => {
+    if (a) item(NOTE, 'Go to audio', () => openAudio(a));
+    item(OFF, 'Turn off this viewer', () => {
       setOff(true);
       const here = view.route !== undefined && location.pathname.includes(code);
+      const { reels } = view;
       closeView();
-      if (!here) location.assign(`/p/${code}/`);
+      if (reels) location.assign(`/reels/${code}/`);
+      else if (!here) location.assign(`/p/${code}/`);
     });
     back.onclick = e => { if (e.target === back) closeMenu(); };
     back.append(list);
@@ -703,7 +764,8 @@ svg{width:28px;height:28px;display:block}
     for (const n of all) {
       const node = el(isVid(n) ? 'video' : 'img');
       if (isVid(n)) {
-        Object.assign(node, { src: urlOf(n), poster: shot(n), loop: true, playsInline: true, preload: 'metadata' });
+        Object.assign(node, { src: urlOf(n), poster: shot(n), loop: true, playsInline: true, muted: !!view?.reels && muted, preload: view?.reels ? 'auto' : 'metadata' });
+        if (n.original_height / n.original_width >= 1.5) node.className = 'fit';
         node.ontimeupdate = () => { bar.style.width = `${node.currentTime / node.duration * 100}%`; };
       } else node.src = shot(n);
       track.append(node);
@@ -808,7 +870,7 @@ svg{width:28px;height:28px;display:block}
     play();
   };
 
-  const openView = (code, route, list) => {
+  const openView = (code, route, list, reels) => {
     const prev = list ? view : null;
     if (prev) prev.stop();
     else while (view) closeView();
@@ -834,15 +896,18 @@ svg{width:28px;height:28px;display:block}
     const grid = () => [...document.querySelectorAll('main a[href]')].filter(x => !x.closest('article'))
       .map(x => ({ code: codeOf(x.getAttribute('href')), thumb: x.querySelector('img')?.src }));
     if (list) add(list);
-    else if (route === undefined) add(grid());
-    const solo = !list && route !== undefined || !list && !items.length;
+    else if (!reels && route === undefined) add(grid());
+    const solo = !reels && !list && (route !== undefined || !items.length);
     const owner = !solo ? location.pathname.match(/^\/(?!(?:explore|reels|direct)\/)([\w.]+)\/?$/)?.[1] : route || '';
-    if (!items.some(i => i.code === code)) add([{ code }], true);
+    if (code && !items.some(i => i.code === code)) add([{ code }], true);
     box.append(scroller, top);
     root.append(el('style', '', VIEW_CSS), box);
     document.documentElement.append(host);
-    view = { host, root, sheet: null, y: scrollY, route: route === undefined ? undefined : route };
-    let cur, uid, cursor = '', busy = false, done = !!list;
+    view = { host, root, sheet: null, y: scrollY, route: reels ? null : route, reels };
+    let paint = () => {};
+    const loader = el('div', 'ld');
+    loader.innerHTML = svg(WAVE);
+    let cur = 0, uid, cursor = '', busy = false, done = !!list;
     const alive = () => view?.host === host;
     const play = () => pages.forEach((p, i) => {
       const on = i === cur && view?.host === host && !view.audio && !document.hidden;
@@ -876,7 +941,13 @@ svg{width:28px;height:28px;display:block}
       busy = true;
       try {
         let n;
-        if (owner !== undefined) {
+        if (reels) {
+          const r = await reelFeed(cursor, code);
+          if (!alive()) return;
+          cursor = r.next;
+          done = !cursor;
+          n = add(r.list);
+        } else if (owner !== undefined) {
           if (!uid) {
             uid = await userId(owner);
             cursor = `${toId(items[items.length - 1].code)}_${uid}`;
@@ -893,8 +964,15 @@ svg{width:28px;height:28px;display:block}
           n = add(grid());
         }
         if (n) show(cur);
-      } catch { done = true; }
-      finally { busy = false; }
+      } catch (x) {
+        done = true;
+        if (reels) {
+          const b = el('button', 'apb err', `${x.message} · Retry`);
+          b.onclick = () => { b.remove(); done = false; more(); };
+          box.append(b);
+        }
+      }
+      finally { busy = false; loader.remove(); }
     };
     const show = i => {
       cur = i;
@@ -903,6 +981,7 @@ svg{width:28px;height:28px;display:block}
         else if (Math.abs(j - i) > 2 && p.dataset.on) { delete p.dataset.on; p.song?.pause(); p.song = null; p.replaceChildren(); }
       });
       play();
+      paint();
       if (i >= items.length - 3) more();
     };
     const around = async () => {
@@ -935,10 +1014,45 @@ svg{width:28px;height:28px;display:block}
       if (alive()) more();
     };
     scroller.onscroll = () => { const i = Math.round(scroller.scrollTop / scroller.clientHeight); if (i !== cur && pages[i]) show(i); };
-    const at = items.findIndex(i => i.code === code);
+    if (reels) {
+      const ctl = el('div', 'ctl'), snd = el('button'), now = el('span'), range = el('input'), total = el('span');
+      const video = () => pages[cur]?.querySelector('video');
+      const sound = () => { snd.innerHTML = svg(muted ? MUTED : SOUND); };
+      let drag = false;
+      range.type = 'range';
+      range.max = 1000;
+      paint = () => {
+        const v = video(), d = v?.duration || 0;
+        if (!drag) range.value = d ? v.currentTime / d * 1000 : 0;
+        now.textContent = time(v?.currentTime);
+        total.textContent = time(d);
+      };
+      range.onpointerdown = () => { drag = true; };
+      range.onpointerup = range.onpointercancel = () => { drag = false; };
+      range.oninput = () => { const v = video(); if (v?.duration) v.currentTime = range.value / 1000 * v.duration; };
+      snd.onclick = () => {
+        muted = !muted;
+        pages.forEach(p => p.querySelectorAll('video').forEach(v => { v.muted = muted; }));
+        sound();
+      };
+      ['timeupdate', 'loadedmetadata'].forEach(t => scroller.addEventListener(t, paint, true));
+      sound();
+      ctl.append(snd, now, range, total);
+      box.classList.add('reels');
+      box.append(ctl);
+      if (!items.length) box.append(loader);
+      view.fit = () => {
+        const q = navBar()?.getBoundingClientRect();
+        if (q && q.height < 100 && q.bottom >= innerHeight - 4) navH = innerHeight - q.top;
+        box.style.bottom = `${navH}px`;
+      };
+      view.fit();
+    }
+    const at = Math.max(0, items.findIndex(i => i.code === code));
     scroller.scrollTop = at * scroller.clientHeight;
     if (solo) busy = true;
-    show(at);
+    if (items.length) show(at);
+    else more();
     if (solo) around();
   };
 
@@ -947,8 +1061,12 @@ svg{width:28px;height:28px;display:block}
     if (!document.body || location.pathname === path) return;
     path = location.pathname;
     const r = path.match(/^\/(?:([\w.]+)\/)?(?:p|reel|tv)\/([\w-]{5,})\/?$/);
+    const reel = path.match(/^\/reels(?:\/(?!audio(?:\/|$))([\w-]{5,}))?\/?$/);
+    if (view?.reels && reel) return;
     if (view?.route !== undefined) closeView();
-    if (r && !view && !off() && document.cookie.includes('ds_user_id=')) openView(r[2], r[1] || '');
+    if (off() || !document.cookie.includes('ds_user_id=')) return;
+    if (reel) openView(reel[1], undefined, undefined, true);
+    else if (r && !view) openView(r[2], r[1] || '');
   };
   addEventListener('visibilitychange', () => view?.play());
   addEventListener('popstate', () => setTimeout(route));
@@ -1066,6 +1184,7 @@ article div[style*="min(470px"]:not(div[style*="min(470px"] *){zoom:${z}!importa
     pending ||= requestAnimationFrame(() => {
       pending = 0;
       route();
+      view?.fit?.();
       tall();
       document.querySelectorAll('svg[aria-label="Like"][height="24"],svg[aria-label="Unlike"][height="24"]').forEach(mountReel);
       document.querySelectorAll('svg[aria-label="Save"],svg[aria-label="Remove"]').forEach(mount);
