@@ -316,7 +316,6 @@ small{font-size:12.5px;color:#64748b}
   const NOTE = 'M9 18V5l11-2v13M9 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0Zm11-2a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z';
   const BOOKMARK = 'M19 21l-7-6-7 6V3h14Z', OFF = 'M3 3l18 18M10.5 5.1c7-.8 11.500 6.900 11.500 6.900a17 17 0 0 1-3.2 4.2M6.6 6.6C3.6 8.5 2 12 2 12s3 7 10 7c2 0 3.900-.6 5.4-1.6';
   const LINK = 'M10 13a5 5 0 0 0 7.500.5l3-3a5 5 0 0 0-7-7l-1.700 1.700M14 11a5 5 0 0 0-7.500-.5l-3 3a5 5 0 0 0 7 7l1.700-1.700';
-  const SOUND = 'M11 5 6 9H2v6h4l5 4ZM15.500 8.500a5 5 0 0 1 0 7M19 5a10 10 0 0 1 0 14', MUTED = 'M11 5 6 9H2v6h4l5 4ZM23 9l-6 6M17 9l6 6';
   const WAVE = Array.from({ length: 97 }, (_, i) => {
     const a = i / 96 * 2 * Math.PI, q = 18 + 2 * Math.sin(a * 8);
     return `${i ? 'L' : 'M'}${(24 + q * Math.cos(a)).toFixed(1)} ${(24 + q * Math.sin(a)).toFixed(1)}`;
@@ -326,8 +325,7 @@ small{font-size:12.5px;color:#64748b}
     while (n && !n.querySelector('a[href="/explore/"]')) n = n.parentElement;
     return n;
   };
-  const time = v => { const x = Math.floor(v || 0); return `${Math.floor(x / 60)}:${String(x % 60).padStart(2, '0')}`; };
-  let muted = false, navH = 0;
+  let navH = 0;
   const reelFeed = async (after, code) => {
     if (document.readyState === 'loading') await new Promise(f => addEventListener('DOMContentLoaded', f, { once: true }));
     const data = { container_module: 'clips_tab_desktop_page', ...(code ? { chaining_media_id: code, should_refetch_chaining_media: !after } : {}) };
@@ -392,14 +390,10 @@ svg{width:28px;height:28px;display:block}
 .mn>div{width:100%;padding:10px 0 14px;background:#262629;border-radius:20px 20px 0 0}
 .mn button{display:flex;align-items:center;gap:16px;width:100%;padding:14px 22px;text-align:left;font-size:15px}
 .mn svg{width:22px;height:22px}
-.reels .top,.reels .sk{display:none}
-.reels .s{height:calc(100% - 44px)}
+.reels .top{display:none}
+.reels .s{height:calc(100% - 6px)}
 .cmt.reels .s{height:100%}
 .reels:not(.cmt) .m>.fit,.reels:not(.cmt) .th{object-fit:cover}
-.ctl{position:absolute;left:0;right:0;bottom:0;height:44px;display:flex;align-items:center;gap:12px;padding:0 14px;background:#fff;color:#444;font-size:13px;font-variant-numeric:tabular-nums}
-.ctl input{flex:1;min-width:0;height:44px;accent-color:#0095f6;touch-action:none}
-.ctl svg{width:22px;height:22px}
-.cmt .ctl{display:none}
 .ld{position:absolute;left:calc(50% - 24px);top:calc(50% - 24px);animation:r 1.200s linear infinite;pointer-events:none}
 .ld svg{width:48px;height:48px;stroke:#a5b4fc;stroke-width:4;stroke-dasharray:80 200}
 @keyframes r{to{rotate:360deg}}
@@ -765,7 +759,7 @@ svg{width:28px;height:28px;display:block}
     for (const n of all) {
       const node = el(isVid(n) ? 'video' : 'img');
       if (isVid(n)) {
-        Object.assign(node, { src: urlOf(n), poster: shot(n), loop: true, playsInline: true, muted: !!view?.reels && muted, preload: view?.reels ? 'auto' : 'metadata' });
+        Object.assign(node, { src: urlOf(n), poster: shot(n), loop: true, playsInline: true, preload: view?.reels ? 'auto' : 'metadata' });
         if (n.original_height / n.original_width >= 1.5) node.className = 'fit';
         node.ontimeupdate = () => { bar.style.width = `${node.currentTime / node.duration * 100}%`; };
       } else node.src = shot(n);
@@ -905,7 +899,6 @@ svg{width:28px;height:28px;display:block}
     root.append(el('style', '', VIEW_CSS), box);
     document.documentElement.append(host);
     view = { host, root, sheet: null, y: scrollY, route: reels ? null : route, reels };
-    let paint = () => {};
     const loader = el('div', 'ld');
     loader.innerHTML = svg(WAVE);
     let cur = 0, uid, cursor = '', busy = false, done = !!list;
@@ -982,7 +975,6 @@ svg{width:28px;height:28px;display:block}
         else if (Math.abs(j - i) > 2 && p.dataset.on) { delete p.dataset.on; p.song?.pause(); p.song = null; p.replaceChildren(); }
       });
       play();
-      paint();
       if (i >= items.length - 3) more();
     };
     const around = async () => {
@@ -1016,31 +1008,7 @@ svg{width:28px;height:28px;display:block}
     };
     scroller.onscroll = () => { const i = Math.round(scroller.scrollTop / scroller.clientHeight); if (i !== cur && pages[i]) show(i); };
     if (reels) {
-      const ctl = el('div', 'ctl'), snd = el('button'), now = el('span'), range = el('input'), total = el('span');
-      const video = () => pages[cur]?.querySelector('video');
-      const sound = () => { snd.innerHTML = svg(muted ? MUTED : SOUND); };
-      let drag = false;
-      range.type = 'range';
-      range.max = 1000;
-      paint = () => {
-        const v = video(), d = v?.duration || 0;
-        if (!drag) range.value = d ? v.currentTime / d * 1000 : 0;
-        now.textContent = time(v?.currentTime);
-        total.textContent = time(d);
-      };
-      range.onpointerdown = () => { drag = true; };
-      range.onpointerup = range.onpointercancel = () => { drag = false; };
-      range.oninput = () => { const v = video(); if (v?.duration) v.currentTime = range.value / 1000 * v.duration; };
-      snd.onclick = () => {
-        muted = !muted;
-        pages.forEach(p => p.querySelectorAll('video').forEach(v => { v.muted = muted; }));
-        sound();
-      };
-      ['timeupdate', 'loadedmetadata'].forEach(t => scroller.addEventListener(t, paint, true));
-      sound();
-      ctl.append(snd, now, range, total);
       box.classList.add('reels');
-      box.append(ctl);
       if (!items.length) box.append(loader);
       view.fit = () => {
         const q = navBar()?.getBoundingClientRect();
@@ -1108,6 +1076,30 @@ svg{width:28px;height:28px;display:block}
     host.prepend(button());
   };
 
+  const mountSeek = video => {
+    const box = video.parentElement;
+    if (box.querySelector(':scope > .ftl-sk')) return;
+    const sk = el('div', 'ftl-sk'), bar = el('i');
+    sk.append(bar);
+    const seek = e => {
+      const v = box.querySelector('video'), q = sk.getBoundingClientRect();
+      if (!v?.duration) return;
+      const f = Math.min(1, Math.max(0, (e.clientX - q.left) / q.width));
+      v.currentTime = f * v.duration;
+      bar.style.width = `${f * 100}%`;
+    };
+    sk.onpointerdown = e => { sk.setPointerCapture(e.pointerId); sk.classList.add('drag'); seek(e); };
+    sk.onpointermove = e => { if (sk.classList.contains('drag')) seek(e); };
+    sk.onpointerup = sk.onpointercancel = () => sk.classList.remove('drag');
+    ['click', 'mousedown', 'mouseup', 'pointerdown', 'pointerup', 'touchstart', 'touchmove', 'touchend']
+      .forEach(t => sk.addEventListener(t, e => e.stopPropagation(), { passive: true }));
+    box.append(sk);
+  };
+  addEventListener('timeupdate', e => {
+    const v = e.target, sk = v.parentElement?.querySelector(':scope > .ftl-sk');
+    if (sk && v.duration && !sk.classList.contains('drag')) sk.firstChild.style.width = `${v.currentTime / v.duration * 100}%`;
+  }, true);
+
   const tall = () => {
     for (const v of document.querySelectorAll('article video')) {
       const a = v.closest('article'), box = v.closest('[style*="padding-bottom"]');
@@ -1148,7 +1140,12 @@ article div[style*="min(470px"]:not(div[style*="min(470px"] *){zoom:${z}!importa
 .ftl-dl,.ftl-on{display:flex;align-items:center;justify-content:center;flex:none;width:40px;height:40px;padding:0;border:0;background:none;color:inherit}
 .ftl-reel{display:flex;flex-direction:column;align-items:center;margin-bottom:32px!important}
 .ftl-reel .ftl-dl{margin:-8px;color:#fff}
-.ftl-reel .ftl-on{margin:-8px -8px 24px;color:#fff}`;
+.ftl-reel .ftl-on{margin:-8px -8px 24px;color:#fff}
+.ftl-sk{position:absolute;left:0;right:0;bottom:0;height:14px;z-index:9;touch-action:none}
+.ftl-sk::before,.ftl-sk i{content:"";position:absolute;left:0;bottom:0;height:3px;background:#fff}
+.ftl-sk::before{right:0;opacity:.25}
+.ftl-sk i{width:0}
+.ftl-sk.drag::before,.ftl-sk.drag i{height:7px}`;
     if (!style.isConnected) document.documentElement?.appendChild(style);
   };
   css();
@@ -1187,6 +1184,7 @@ article div[style*="min(470px"]:not(div[style*="min(470px"] *){zoom:${z}!importa
       route();
       view?.fit?.();
       tall();
+      document.querySelectorAll('article video').forEach(mountSeek);
       document.querySelectorAll('svg[aria-label="Like"][height="24"],svg[aria-label="Unlike"][height="24"]').forEach(mountReel);
       document.querySelectorAll('svg[aria-label="Save"],svg[aria-label="Remove"]').forEach(mount);
       if (off()) for (const d of document.querySelectorAll('button.ftl-dl'))
