@@ -665,7 +665,8 @@ svg{width:28px;height:28px;display:block}
       if (busy || max === null) return;
       busy = true;
       try {
-        const j = await api('/api/v1/clips/music/', new URLSearchParams({ audio_cluster_id: a.id, original_sound_audio_asset_id: a.id, max_id: max }));
+        const j = await window.require('cometAsyncFetch')('/api/v1/clips/music/', { method: 'POST', data: { audio_cluster_id: a.id, original_sound_audio_asset_id: a.id, ...(max && { max_id: max }) } });
+        if (!j?.items) throw Error('No reels returned');
         for (const { media: m } of j.items || []) {
           const item = { code: m.code, thumb: smallOf(nodes(m)[0]) }, img = el('img');
           list.push(item);
@@ -677,10 +678,10 @@ svg{width:28px;height:28px;display:block}
         const info = view?.audio?.box === box && audio({ clips_metadata: j.metadata });
         if (info && (!a.src || !a.title)) paint(info);
         const n = j.metadata?.media_count?.clips_count;
-        if (n) count.textContent = `${short(n)} reels`;
+        if (n) count.textContent = `${short(n)} reel${n > 1 ? 's' : ''}`;
       } catch (x) {
         max = null;
-        const open = el('button', 'apb', `${x.message}: open on Instagram`);
+        const open = el('button', 'apb', `${x.message || x.errorType || x.errorMsg || 'Request failed'}: open on Instagram`);
         open.onclick = () => location.assign(a.url);
         box.append(open);
       }
